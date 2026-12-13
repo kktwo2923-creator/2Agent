@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [FEAT-261121-06] Delete confirmation for protected folders: the dialog,
+     its notification, and the switches in Settings. -->
+<resources>
+    <string name="file_guard_title_delete">2Agent želi izbrisati datoteke</string>
+    <string name="file_guard_title_replace">2Agent želi zamijeniti datoteke</string>
+    <string name="file_guard_row_folder">Mapa</string>
+    <string name="file_guard_row_files">Datoteke</string>
+    <string name="file_guard_row_asked_by">Zatražio</string>
+    <string name="file_guard_asker_terminal">Terminal</string>
+    <string name="file_guard_asker_untitled_chat">Razgovor bez naslova</string>
+    <string name="file_guard_more_waiting">i još %1$d na čekanju</string>
+    <string name="file_guard_consequence_delete">Ako to dopustite, datoteke će biti trajno izbrisane i neće se moći vratiti. Naredba čeka dok ne odgovorite.</string>
+    <string name="file_guard_consequence_replace">Ako to dopustite, postojeće datoteke bit će zamijenjene i njihov trenutačni sadržaj neće se moći vratiti. Naredba čeka dok ne odgovorite.</string>
+    <string name="file_guard_other_requests">Još zahtjeva na čekanju: %1$d</string>
+    <string name="file_guard_allow_once">Dopusti jednom</string>
+    <string name="file_guard_allow_session">Dopusti ovu mapu za ovaj razgovor</string>
+    <string name="file_guard_allow_terminal">Dopusti za ovu mapu do ponovnog pokretanja</string>
+    <string name="file_guard_deny">Ne dopuštaj</string>
+    <string name="file_guard_stop_command">Zaustavi ovu naredbu</string>
+    <string name="file_guard_notif_channel">Zahtjevi za brisanje datoteka</string>
+    <string name="file_guard_notif_title">2Agent čeka vaš odgovor</string>
+    <string name="file_guard_notif_body_delete">Naredba želi izbrisati datoteke u mapi %1$s. Otvorite 2Agent za dopuštenje ili odbijanje.</string>
+    <string name="file_guard_notif_body_replace">Naredba želi zamijeniti datoteke u mapi %1$s. Otvorite 2Agent za dopuštenje ili odbijanje.</string>
+    <string name="file_guard_settings_header">Zaštita od brisanja</string>
+    <string name="file_guard_settings_footer">New shell processes can read protected folders, but cannot change or delete their contents. File tools ask before replacing a file, not when creating or appending. Reopen the terminal after changes.</string>
+    <string name="file_guard_settings_shared">Dijeljena mapa</string>
+    <string name="file_guard_settings_memory">Memorija</string>
+    <string name="file_guard_settings_skills">Vještine</string>
+    <string name="file_guard_settings_mcp_servers">MCP poslužitelji</string>
+    <string name="file_guard_settings_workspace">Radni prostori razgovora</string>
+    <string name="file_guard_settings_workspace_desc">Shell access becomes read-only. Use file tools for writes.</string>
+    <string name="file_guard_mount_confirm">Protect against replacement</string>
+    <string name="file_guard_mount_confirm_desc">Shell access is read-only. File tools ask before replacing files in writable folders.</string>
+</resources>

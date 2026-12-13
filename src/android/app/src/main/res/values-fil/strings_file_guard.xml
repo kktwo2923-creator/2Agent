@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [FEAT-261121-06] Delete confirmation for protected folders: the dialog,
+     its notification, and the switches in Settings. -->
+<resources>
+    <string name="file_guard_title_delete">Gustong magbura ng mga file ng 2Agent</string>
+    <string name="file_guard_title_replace">Gustong magpalit ng mga file ng 2Agent</string>
+    <string name="file_guard_row_folder">Folder</string>
+    <string name="file_guard_row_files">Mga File</string>
+    <string name="file_guard_row_asked_by">Hiniling ng</string>
+    <string name="file_guard_asker_terminal">Terminal</string>
+    <string name="file_guard_asker_untitled_chat">Chat na walang pamagat</string>
+    <string name="file_guard_more_waiting">at %1$d pa ang naghihintay</string>
+    <string name="file_guard_consequence_delete">Kapag pinayagan mo ito, permanenteng made-delete ang mga file at hindi na maibabalik. Maghihintay ang command hanggang sumagot ka.</string>
+    <string name="file_guard_consequence_replace">Kapag pinayagan mo ito, papalitan ang mga kasalukuyang file at hindi na maibabalik ang kasalukuyang laman ng mga ito. Maghihintay ang command hanggang sumagot ka.</string>
+    <string name="file_guard_other_requests">%1$d pang kahilingan ang naghihintay</string>
+    <string name="file_guard_allow_once">Payagan Nang Isang Beses</string>
+    <string name="file_guard_allow_session">Payagan ang Folder na Ito para sa Chat na Ito</string>
+    <string name="file_guard_allow_terminal">Payagan para sa Folder na Ito Hanggang Mag-restart</string>
+    <string name="file_guard_deny">Huwag Payagan</string>
+    <string name="file_guard_stop_command">Ihinto ang Command na Ito</string>
+    <string name="file_guard_notif_channel">Mga kahilingan sa pagbura ng file</string>
+    <string name="file_guard_notif_title">Naghihintay ang 2Agent ng sagot mo</string>
+    <string name="file_guard_notif_body_delete">May command na gustong magbura ng mga file sa %1$s. Buksan ang 2Agent para pumayag o tumanggi.</string>
+    <string name="file_guard_notif_body_replace">May command na gustong magpalit ng mga file sa %1$s. Buksan ang 2Agent para pumayag o tumanggi.</string>
+    <string name="file_guard_settings_header">Proteksyon sa Pagbura</string>
+    <string name="file_guard_settings_footer">New shell processes can read protected folders, but cannot change or delete their contents. File tools ask before replacing a file, not when creating or appending. Reopen the terminal after changes.</string>
+    <string name="file_guard_settings_shared">Shared na Folder</string>
+    <string name="file_guard_settings_memory">Memory</string>
+    <string name="file_guard_settings_skills">Mga Skill</string>
+    <string name="file_guard_settings_mcp_servers">Mga MCP Server</string>
+    <string name="file_guard_settings_workspace">Mga Workspace ng Chat</string>
+    <string name="file_guard_settings_workspace_desc">Shell access becomes read-only. Use file tools for writes.</string>
+    <string name="file_guard_mount_confirm">Protect against replacement</string>
+    <string name="file_guard_mount_confirm_desc">Shell access is read-only. File tools ask before replacing files in writable folders.</string>
+</resources>

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [FEAT-261121-06] Delete confirmation for protected folders: the dialog,
+     its notification, and the switches in Settings. -->
+<resources>
+    <string name="file_guard_title_delete">2Agent quiere eliminar archivos</string>
+    <string name="file_guard_title_replace">2Agent quiere reemplazar archivos</string>
+    <string name="file_guard_row_folder">Carpeta</string>
+    <string name="file_guard_row_files">Archivos</string>
+    <string name="file_guard_row_asked_by">Solicitado por</string>
+    <string name="file_guard_asker_terminal">Terminal</string>
+    <string name="file_guard_asker_untitled_chat">Chat sin título</string>
+    <string name="file_guard_more_waiting">y %1$d más en espera</string>
+    <string name="file_guard_consequence_delete">Si lo permites, los archivos se eliminarán definitivamente y no se podrán recuperar. El comando espera hasta que respondas.</string>
+    <string name="file_guard_consequence_replace">Si lo permites, los archivos existentes se reemplazarán y no se podrá recuperar su contenido actual. El comando espera hasta que respondas.</string>
+    <string name="file_guard_other_requests">%1$d solicitudes más en espera</string>
+    <string name="file_guard_allow_once">Permitir una vez</string>
+    <string name="file_guard_allow_session">Permitir esta carpeta en este chat</string>
+    <string name="file_guard_allow_terminal">Permitir para esta carpeta hasta reiniciar</string>
+    <string name="file_guard_deny">No permitir</string>
+    <string name="file_guard_stop_command">Detener este comando</string>
+    <string name="file_guard_notif_channel">Solicitudes de eliminación de archivos</string>
+    <string name="file_guard_notif_title">2Agent espera tu respuesta</string>
+    <string name="file_guard_notif_body_delete">Un comando quiere eliminar archivos en %1$s. Abre 2Agent para permitir o rechazar.</string>
+    <string name="file_guard_notif_body_replace">Un comando quiere reemplazar archivos en %1$s. Abre 2Agent para permitir o rechazar.</string>
+    <string name="file_guard_settings_header">Protección contra eliminación</string>
+    <string name="file_guard_settings_footer">New shell processes can read protected folders, but cannot change or delete their contents. File tools ask before replacing a file, not when creating or appending. Reopen the terminal after changes.</string>
+    <string name="file_guard_settings_shared">Carpeta compartida</string>
+    <string name="file_guard_settings_memory">Memoria</string>
+    <string name="file_guard_settings_skills">Skills</string>
+    <string name="file_guard_settings_mcp_servers">Servidores MCP</string>
+    <string name="file_guard_settings_workspace">Espacios de trabajo de chats</string>
+    <string name="file_guard_settings_workspace_desc">Shell access becomes read-only. Use file tools for writes.</string>
+    <string name="file_guard_mount_confirm">Protect against replacement</string>
+    <string name="file_guard_mount_confirm_desc">Shell access is read-only. File tools ask before replacing files in writable folders.</string>
+</resources>

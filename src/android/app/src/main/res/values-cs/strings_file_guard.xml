@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [FEAT-261121-06] Delete confirmation for protected folders: the dialog,
+     its notification, and the switches in Settings. -->
+<resources>
+    <string name="file_guard_title_delete">2Agent chce smazat soubory</string>
+    <string name="file_guard_title_replace">2Agent chce nahradit soubory</string>
+    <string name="file_guard_row_folder">Složka</string>
+    <string name="file_guard_row_files">Soubory</string>
+    <string name="file_guard_row_asked_by">Požádal</string>
+    <string name="file_guard_asker_terminal">Terminál</string>
+    <string name="file_guard_asker_untitled_chat">Chat bez názvu</string>
+    <string name="file_guard_more_waiting">a dalších čekajících: %1$d</string>
+    <string name="file_guard_consequence_delete">Pokud to povolíte, soubory budou nenávratně smazány a nepůjdou obnovit. Příkaz čeká na vaši odpověď.</string>
+    <string name="file_guard_consequence_replace">Pokud to povolíte, stávající soubory budou nahrazeny a jejich současný obsah nepůjde obnovit. Příkaz čeká na vaši odpověď.</string>
+    <string name="file_guard_other_requests">Další čekající požadavky: %1$d</string>
+    <string name="file_guard_allow_once">Povolit jednou</string>
+    <string name="file_guard_allow_session">Povolit tuto složku pro tento chat</string>
+    <string name="file_guard_allow_terminal">Povolit pro tuto složku do restartu</string>
+    <string name="file_guard_deny">Nepovolit</string>
+    <string name="file_guard_stop_command">Zastavit tento příkaz</string>
+    <string name="file_guard_notif_channel">Požadavky na smazání souborů</string>
+    <string name="file_guard_notif_title">2Agent čeká na vaši odpověď</string>
+    <string name="file_guard_notif_body_delete">Příkaz chce smazat soubory ve složce %1$s. Otevřete 2Agent a povolte nebo odmítněte.</string>
+    <string name="file_guard_notif_body_replace">Příkaz chce nahradit soubory ve složce %1$s. Otevřete 2Agent a povolte nebo odmítněte.</string>
+    <string name="file_guard_settings_header">Ochrana před smazáním</string>
+    <string name="file_guard_settings_footer">New shell processes can read protected folders, but cannot change or delete their contents. File tools ask before replacing a file, not when creating or appending. Reopen the terminal after changes.</string>
+    <string name="file_guard_settings_shared">Sdílená složka</string>
+    <string name="file_guard_settings_memory">Paměť</string>
+    <string name="file_guard_settings_skills">Dovednosti</string>
+    <string name="file_guard_settings_mcp_servers">Servery MCP</string>
+    <string name="file_guard_settings_workspace">Pracovní prostory chatů</string>
+    <string name="file_guard_settings_workspace_desc">Shell access becomes read-only. Use file tools for writes.</string>
+    <string name="file_guard_mount_confirm">Protect against replacement</string>
+    <string name="file_guard_mount_confirm_desc">Shell access is read-only. File tools ask before replacing files in writable folders.</string>
+</resources>

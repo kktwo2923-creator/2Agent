@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.TwoAgent.Start" parent="Theme.Minis">
+        <item name="android:windowBackground">@drawable/two_launch</item>
+        <item name="android:colorBackground">@color/ic_launcher_background</item>
+        <item name="android:statusBarColor">@color/ic_launcher_background</item>
+        <item name="android:navigationBarColor">@color/ic_launcher_background</item>
+    </style>
+</resources>

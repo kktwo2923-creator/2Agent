@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [FEAT-261121-06] Delete confirmation for protected folders: the dialog,
+     its notification, and the switches in Settings. -->
+<resources>
+    <string name="file_guard_title_delete">2Agent ھۆججەتلەرنى ئۆچۈرمەكچى</string>
+    <string name="file_guard_title_replace">2Agent ھۆججەتلەرنى ئالماشتۇرماقچى</string>
+    <string name="file_guard_row_folder">قىسقۇچ</string>
+    <string name="file_guard_row_files">ھۆججەتلەر</string>
+    <string name="file_guard_row_asked_by">ئىلتىماس قىلغۇچى</string>
+    <string name="file_guard_asker_terminal">ترمىنال</string>
+    <string name="file_guard_asker_untitled_chat">ئىسىمسىز سۆھبەت</string>
+    <string name="file_guard_more_waiting">يەنە %1$d ساقلاۋاتىدۇ</string>
+    <string name="file_guard_consequence_delete">ئەگەر رۇخسەت قىلسىڭىز، ھۆججەتلەر مەڭگۈلۈك ئۆچۈرۈلىدۇ ۋە ئەسلىگە كەلتۈرگىلى بولمايدۇ. بۇيرۇق جاۋاب بەرگەنگە قەدەر كۈتىدۇ.</string>
+    <string name="file_guard_consequence_replace">ئەگەر رۇخسەت قىلسىڭىز، مەۋجۇت ھۆججەتلەر ئالماشتۇرۇلىدۇ ۋە ئۇلارنىڭ نۆۋەتتىكى مەزمۇنىنى ئەسلىگە كەلتۈرگىلى بولمايدۇ. بۇيرۇق جاۋاب بەرگەنگە قەدەر كۈتىدۇ.</string>
+    <string name="file_guard_other_requests">يەنە %1$d ئىلتىماس ساقلاۋاتىدۇ</string>
+    <string name="file_guard_allow_once">بىر قېتىم رۇخسەت</string>
+    <string name="file_guard_allow_session">بۇ سۆھبەتتە بۇ قىسقۇچقا رۇخسەت</string>
+    <string name="file_guard_allow_terminal">قايتا قوزغىتىشقا قەدەر بۇ قىسقۇچقا رۇخسەت</string>
+    <string name="file_guard_deny">رۇخسەت قىلما</string>
+    <string name="file_guard_stop_command">بۇ بۇيرۇقنى توختات</string>
+    <string name="file_guard_notif_channel">ھۆججەت ئۆچۈرۈش ئىلتىماسلىرى</string>
+    <string name="file_guard_notif_title">2Agent جاۋابىڭىزنى كۈتۈۋاتىدۇ</string>
+    <string name="file_guard_notif_body_delete">بىر بۇيرۇق %1$s ئىچىدىكى ھۆججەتلەرنى ئۆچۈرمەكچى. 2Agent نى ئېچىپ رۇخسەت قىلىڭ ياكى رەت قىلىڭ.</string>
+    <string name="file_guard_notif_body_replace">بىر بۇيرۇق %1$s ئىچىدىكى ھۆججەتلەرنى ئالماشتۇرماقچى. 2Agent نى ئېچىپ رۇخسەت قىلىڭ ياكى رەت قىلىڭ.</string>
+    <string name="file_guard_settings_header">ئۆچۈرۈشتىن قوغداش</string>
+    <string name="file_guard_settings_footer">New shell processes can read protected folders, but cannot change or delete their contents. File tools ask before replacing a file, not when creating or appending. Reopen the terminal after changes.</string>
+    <string name="file_guard_settings_shared">ھەمبەھىرلەنگەن قىسقۇچ</string>
+    <string name="file_guard_settings_memory">ئەسلىمە</string>
+    <string name="file_guard_settings_skills">ماھارەتلەر</string>
+    <string name="file_guard_settings_mcp_servers">MCP مۇلازىمېتىرلىرى</string>
+    <string name="file_guard_settings_workspace">سۆھبەت خىزمەت بوشلۇقى</string>
+    <string name="file_guard_settings_workspace_desc">Shell access becomes read-only. Use file tools for writes.</string>
+    <string name="file_guard_mount_confirm">Protect against replacement</string>
+    <string name="file_guard_mount_confirm_desc">Shell access is read-only. File tools ask before replacing files in writable folders.</string>
+</resources>

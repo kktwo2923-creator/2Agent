@@ -1,0 +1,1192 @@
+{
+  "alpine": [
+    {
+      "file": "alpine-minirootfs-3.21.3-aarch64.tar.gz",
+      "sha256": "ead8a4b37867bd19e7417dd078748e2312c0aea364403d96758d63ea8ff261ea",
+      "license": "aggregate",
+      "origin": "alpine-base",
+      "revision": "",
+      "entries": [
+        [
+          "usr/lib/libz.so.1.3.1",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_z.so",
+          "d7eeeaa727b0c1cf035893b35d164430818abceff671ea402b34dba49824dc93"
+        ],
+        [
+          "usr/lib/libssl.so.3",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_ssl.so",
+          "7d993165d88243052add37380effc26a1c6a02bf72868131105ca81569c0c74c"
+        ],
+        [
+          "usr/lib/libcrypto.so.3",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_crypto.so",
+          "79ca7c2e17b7b8d1641ae603f2caa11d9cd7b7b04e302622a6daf97c58299797"
+        ],
+        [
+          "lib/ld-musl-aarch64.so.1",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_ld.so",
+          "c51792635038f3fcfb27f44f977181c5bb043150a0d3074e0db7e3b3477a0ce0"
+        ],
+        [
+          "etc/ssl/certs/ca-certificates.crt",
+          "src/android/app/src/main/assets/phone/ca.pem",
+          "756cdfe4c3affc2e460278cc65ab01f67c3f4fc05d43fc683d7ebbdeb644e5f4"
+        ]
+      ]
+    },
+    {
+      "file": "ada-libs-2.9.2-r1.apk",
+      "sha256": "f650c51c95791efb657b9471eeeb59b924cb7a20ac1c0ba76c94224770a3a087",
+      "license": "( Apache-2.0 OR MIT ) AND MPL-2.0",
+      "origin": "ada",
+      "revision": "a6328ea36a87303e794b2b934cbadbb2757dc1b2",
+      "entries": [
+        [
+          "usr/lib/libada.so.2.9.2",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_ada.so",
+          "ca7a60844e384869913bf2de3bcb93cbbc680fb765960f630e84acf81e0bc92b"
+        ]
+      ]
+    },
+    {
+      "file": "brotli-libs-1.1.1-r0.apk",
+      "sha256": "5dd59a2589d1abbffb65581b10e1fb9237b4849c5665a65acf9451aa983c465a",
+      "license": "MIT",
+      "origin": "brotli",
+      "revision": "2e2e1c66200dbbb50a717171d1df57829ff4c264",
+      "entries": [
+        [
+          "usr/lib/libbrotlicommon.so.1.1.1",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_brotlicommon.so",
+          "fb828b73f6ee9bf80155a018b65fb3b34d43afcf997c7a1d763461091290eb4b"
+        ],
+        [
+          "usr/lib/libbrotlidec.so.1.1.1",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_brotlidec.so",
+          "f76d3682810528344704052bd06b19c5d1209c0bab15f50891716c7f0e4265d8"
+        ],
+        [
+          "usr/lib/libbrotlienc.so.1.1.1",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_brotlienc.so",
+          "4dcecf753f6a43c174d19823b8c015dba951893fa7ba096ba65c100200c0a54f"
+        ]
+      ]
+    },
+    {
+      "file": "c-ares-1.34.9-r0.apk",
+      "sha256": "8085db68260563d005d936e1c35c7b943109a6392d1e5ee2cedbdacc3f5eb46c",
+      "license": "MIT",
+      "origin": "c-ares",
+      "revision": "dbc05e4ef8f0c86d93ce3d4933d28ab5d39241f4",
+      "entries": [
+        [
+          "usr/lib/libcares.so.2.19.8",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_cares.so",
+          "9a13897129ddffc6de79da4e987a76e0c3e8e15a33747a1f04ea5283a3746dc6"
+        ]
+      ]
+    },
+    {
+      "file": "icu-data-en-74.2-r1.apk",
+      "sha256": "04a0364ca1e64ba76fda8b507b861dc63a0750fc0d84a8b783bd6efdd4f3aad3",
+      "license": "ICU",
+      "origin": "icu",
+      "revision": "1544fc8aa5994c812b43101c6808b955239503fe",
+      "entries": [
+        [
+          "usr/share/icu/74.2/icudt74l.dat",
+          "src/android/app/src/main/assets/agent-runtime/icudt74l.dat",
+          "ec1035db29767d51df2161dc8dcdb1700140a56e0cc70262444f20c89bed081d"
+        ]
+      ]
+    },
+    {
+      "file": "icu-libs-74.2-r1.apk",
+      "sha256": "c72691dfa77f22554c92848bb2f5927876d7d3b2e6c1f95019457ef2027f2be7",
+      "license": "ICU",
+      "origin": "icu",
+      "revision": "1544fc8aa5994c812b43101c6808b955239503fe",
+      "entries": [
+        [
+          "usr/lib/libicudata.so.74.2",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_icudata.so",
+          "a8a959195940f14fccfa7ad7eaab9c5d19fc30c3797d78e541757cafc3050748"
+        ],
+        [
+          "usr/lib/libicui18n.so.74.2",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_icui18n.so",
+          "14ef54aac7ae95cb8a75cf8442a853dbca938054816309ed2b49c06cceb6f8f0"
+        ],
+        [
+          "usr/lib/libicuuc.so.74.2",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_icuuc.so",
+          "c21ddc91fd3195711f8d4e71a5aaffc24a95fcf86e1457a371b5b5af8fc85d1c"
+        ]
+      ]
+    },
+    {
+      "file": "libbz2-1.0.8-r6.apk",
+      "sha256": "49945b5c46f2be9201c900df45ca173e1065adb45366c6ad51709381123daa5f",
+      "license": "bzip2-1.0.6",
+      "origin": "bzip2",
+      "revision": "33283848034c9885d984c8e8697c645c57324938",
+      "entries": [
+        [
+          "usr/lib/libbz2.so.1.0.8",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_bz2.so",
+          "bd96209e3db76cb211e45cddf6c3796d47f0cf3fd8f1819cefe4625c10b903a4"
+        ]
+      ]
+    },
+    {
+      "file": "libgcc-14.2.0-r4.apk",
+      "sha256": "7cfdc00f102d3b98fe563b31e7a59a7b7ab61850c1751915f34e419e83ef2653",
+      "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+      "origin": "gcc",
+      "revision": "1a03a2a9c9e77f1a07d48b6f6805e72c8c63c03f",
+      "entries": [
+        [
+          "usr/lib/libgcc_s.so.1",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_gcc_s.so",
+          "69c45f16064b7b61b9a3d64c37395d13368a8fe719745d49e9508ec650fea971"
+        ]
+      ]
+    },
+    {
+      "file": "libstdc++-14.2.0-r4.apk",
+      "sha256": "93dded5af4e42ca59a2e981ffc5acc59c5d7110cec4adaeb15b84dc224526b63",
+      "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+      "origin": "gcc",
+      "revision": "1a03a2a9c9e77f1a07d48b6f6805e72c8c63c03f",
+      "entries": [
+        [
+          "usr/lib/libstdc++.so.6.0.33",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_stdcpp.so",
+          "1f1a71be4319632f743507ef7c6eaebaccad8d6f277055cf2c6b16b544f9f418"
+        ]
+      ]
+    },
+    {
+      "file": "nghttp2-libs-1.69.0-r0.apk",
+      "sha256": "e0546b86eff0bbde2124ea05affa19bed76ddd1382d0ba0bb181cc75b8999eea",
+      "license": "MIT",
+      "origin": "nghttp2",
+      "revision": "f5865f848b702c52c657060adbe80706265984ec",
+      "entries": [
+        [
+          "usr/lib/libnghttp2.so.14.29.4",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_nghttp2.so",
+          "c71e855665577eb87b8ec5c86b096aa56e7d1a5d2c9b8d1e9e3751156b258638"
+        ]
+      ]
+    },
+    {
+      "file": "nodejs-22.23.5-r0.apk",
+      "sha256": "efde18f3688b725e05d0836303fdf87106531741ffd483637aadbde3a515df7b",
+      "license": "MIT",
+      "origin": "nodejs",
+      "revision": "ebf0d5231d2d4c893b5f3b7710a0ce3bfe7ef509",
+      "entries": [
+        [
+          "usr/bin/node",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_node.so",
+          "27fb13fc61aba64ea73df9f34afbcf0b3a0682ddef3a8dc0aaaf1e596afad454"
+        ]
+      ]
+    },
+    {
+      "file": "python3-3.12.16-r0.apk",
+      "sha256": "778f9105e454ebc60c3078a3ae59acfdd263615a6948090cb75b06ea088a7add",
+      "license": "PSF-2.0",
+      "origin": "python3",
+      "revision": "c8a95d62be52f67eea6f352d9407de796446df71",
+      "entries": [
+        [
+          "usr/bin/python3.12",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_python3.so",
+          "2819cc789d12f9d35d435a6ac35783482b18dfa20021f47bfb16d68ddbe6ccdf"
+        ],
+        [
+          "usr/lib/libpython3.12.so.1.0",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_python3_12.so",
+          "df1f753311530c42e630eeb1b2874e54f17add100ca333b04a32d3befff88d15"
+        ],
+        [
+          "usr/lib/python3.12/LICENSE.txt",
+          "python:LICENSE.txt",
+          "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_bisect.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_bisect.so",
+          "287fbef1ab810dfd19ee12a29fc17321eb535287360c984b2e82cb049d417479"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_blake2.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_blake2.so",
+          "ebaef45a55fb559cf622924479bd811637fdc8cd5e9efc2758ec8f40f8cf1b22"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_bz2.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_bz2.so",
+          "556a63e86e93ab9e520abf679b3898ea7ad8c8cfc1e096a594df45601a9cb129"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_datetime.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_datetime.so",
+          "888a4a67742e12c876c76c0e41c0f8f4bf1c982fef39fa3497d33ccafa672fc2"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_hashlib.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_hashlib.so",
+          "3090cee54f5a026c2157147c4016434f938fe8702faff62cd7a5f2ed05b8afe8"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_json.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_json.so",
+          "6a3668b98a6a94e1ab26a957debcf91c1b027f197436cd17094441b95afe2404"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_lzma.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_lzma.so",
+          "b86b01e3f58ff04181f95e240f0fe19f9e7ee8feeced20e68f2b300680ad17d5"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_posixsubprocess.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_posixsubprocess.so",
+          "bc71307d45846b6f3442e7fab207382862dbb3322b90d17a6374aab5c36e92fb"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_random.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_random.so",
+          "1837465bd24592f5f3b8d47cc85a74a8aa6b73e447d09a96dd259f75117a966e"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_sha2.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_sha2.so",
+          "33af86252d8cdc074673979808b4aadc2a772ca8cff15fbb9262cf0140b0486e"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_socket.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_socket.so",
+          "a383f0fe62321bd773cbefec859b26d50be940ba847565658b988f6c676d6691"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_ssl.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_ssl.so",
+          "c84f247d0761fbaa6e5194e5a0011bc242d25dc5507ac8c293fa0d4bf8f039ad"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/_struct.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_py_struct.so",
+          "d852a50934d23b24cebfeb90fb4627621ec86e82b777f269707d4b534cd51008"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/array.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_pyarray.so",
+          "39655a70d2be4755e588608f52d6ec41b7876e52d2f927e75215f53d1bca16f9"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/binascii.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_pybinascii.so",
+          "f339026fa855cda8f6e994cb4fe6a3db3d24971d8d6aab4ae3dde112cfa1f523"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/fcntl.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_pyfcntl.so",
+          "3c3cafb98f62c745efb94c0045eb6ce67a070da431926d148f1dede064a302ae"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/math.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_pymath.so",
+          "1289b0b6f30f98fe117d489513cee03d4615593a48abfbc1876e842754279d2e"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/select.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_pyselect.so",
+          "70384e44e6050a6427151baea82528fc8e9159121f57f420738361db4d39e0ef"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/termios.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_pytermios.so",
+          "3362c93387683b53f344c6cbfe05e0fdc8e4ed31bdd04c8fc945370b99892503"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/unicodedata.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_pyunicodedata.so",
+          "69d053e31a1a7b8debbd86c8347192d163d6255420ab1b940323c0623a6d0fa3"
+        ],
+        [
+          "usr/lib/python3.12/lib-dynload/zlib.cpython-312-aarch64-linux-musl.so",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_pyzlib.so",
+          "a7d1edae9391b74e9ef8352649af1874e61b105a8fe691b9a6466209412be221"
+        ]
+      ]
+    },
+    {
+      "file": "python3-pycache-pyc0-3.12.16-r0.apk",
+      "sha256": "99b4f83b59d28ac5202f230499f1ad29d012e0a73aaea80133d26a447528bcea",
+      "license": "PSF-2.0",
+      "origin": "python3",
+      "revision": "c8a95d62be52f67eea6f352d9407de796446df71",
+      "entries": [
+        [
+          "usr/lib/python3.12/__pycache__/__future__.cpython-312.pyc",
+          "python:__future__.pyc",
+          "0ec6eec06cc2807ad0b2b1ed6f0ed8b3a3cbe373cbdaa77e44562b13b91293c4"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/_collections_abc.cpython-312.pyc",
+          "python:_collections_abc.pyc",
+          "91ab4edbdec535866593ee422d804c2c3befc2025ab97c37345d2b32dab0a334"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/_compression.cpython-312.pyc",
+          "python:_compression.pyc",
+          "46df9f39bb50924a234e3cb8eed5ebe2a97310bc7939c5bf18eff247cd37647c"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/_strptime.cpython-312.pyc",
+          "python:_strptime.pyc",
+          "7289aae151052534fe01aeb90c21292bb0c5dd0eb5a9c6326aaa4710a77fd348"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/_weakrefset.cpython-312.pyc",
+          "python:_weakrefset.pyc",
+          "e309aaf692df23a00156dab09497f6f36628425911ff69e46e879947fa9e29a3"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/abc.cpython-312.pyc",
+          "python:abc.pyc",
+          "05c611a43113c6fa39f66c66625a7768c93e562359c0493dfb5ab6a897036b43"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/base64.cpython-312.pyc",
+          "python:base64.pyc",
+          "95dd74cc4883f561257f52a5576c7834d13acf4209aa434867c79c5ecf5a1469"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/bisect.cpython-312.pyc",
+          "python:bisect.pyc",
+          "929f7277d1f4a627c1b6a5ca07132bf9680a8c11450d61b964f915d54cb608fd"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/bz2.cpython-312.pyc",
+          "python:bz2.pyc",
+          "0c423e6c2031740992cb4fa7d06e367b2e5c8be3ac9b24831f1c4984dee8f65f"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/calendar.cpython-312.pyc",
+          "python:calendar.pyc",
+          "f7b1230b5b844dc9136d08784f6d91b139872fa2b9825061453d5bd0ede32d80"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/codecs.cpython-312.pyc",
+          "python:codecs.pyc",
+          "1c77c6c9c722adde5860c1e0097c47bc05621eac0714b7baee493885ce138952"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/contextlib.cpython-312.pyc",
+          "python:contextlib.pyc",
+          "19fb6e53e43a77d5a522c1d68115a7ca39fc6779cfcff345b0a887c7b8bbd08e"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/copy.cpython-312.pyc",
+          "python:copy.pyc",
+          "18dffa5145a24cc03048dc9147d71edc12424b68b499c4a0313419a8c237655a"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/copyreg.cpython-312.pyc",
+          "python:copyreg.pyc",
+          "62e90c57fd51fd07329fcce27d16f3089c66c341a5337f3da0e718f0230cc89d"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/datetime.cpython-312.pyc",
+          "python:datetime.pyc",
+          "0095b6939bc8337fd8bc5e7332f3ccd1f69686fe4645bab4a4890692d4f0ab5e"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/enum.cpython-312.pyc",
+          "python:enum.pyc",
+          "4fe487d8fc362a57beee3c580eae083ded0f3cb9550b71314abb1e174ac78b65"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/fnmatch.cpython-312.pyc",
+          "python:fnmatch.pyc",
+          "08de942745314685f4a3a4e29c800c852d120f91874bd2dd105dd71f57baf131"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/functools.cpython-312.pyc",
+          "python:functools.pyc",
+          "ae0bee9d55370d1f98a43f046b5ec4967eb3f7efc5814e4d9577bc4f9cd7bb94"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/genericpath.cpython-312.pyc",
+          "python:genericpath.pyc",
+          "239d3f98ccff44f1f9a80187a04aa32db081a11c1ec69c84ed6290827d711e9d"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/getpass.cpython-312.pyc",
+          "python:getpass.pyc",
+          "d00770d510e04c2b547f744b2c8cabdf31bf2550c54616c8126bedbcd6f55e73"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/hashlib.cpython-312.pyc",
+          "python:hashlib.pyc",
+          "e9af08267f4511e602db54e73867c2a38192d0b88d4c9ff96d166ca70b97b521"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/hmac.cpython-312.pyc",
+          "python:hmac.pyc",
+          "c7509cf970034c57d8fd6d59680434e0ed24678e498ea573ea88e195c2728860"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/io.cpython-312.pyc",
+          "python:io.pyc",
+          "7368da695b62eca7496fdf4fe3745fe01a796e14273a51fcfe29d1735ffd2714"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/ipaddress.cpython-312.pyc",
+          "python:ipaddress.pyc",
+          "9afb06d7db666e2ce89f2b589a9dd3312a3a5f0969d47dcad4cd003b8649705e"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/keyword.cpython-312.pyc",
+          "python:keyword.pyc",
+          "7b8cbd42670516619af09f8eee1d62b7c601bb95ced683a51d9d92e86cb9017c"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/linecache.cpython-312.pyc",
+          "python:linecache.pyc",
+          "634c93c932603a09fb1538e6ae9d7db1cfb08f53c46c28d5bb66f73dcb04f0b5"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/locale.cpython-312.pyc",
+          "python:locale.pyc",
+          "87585a155e824f9048c135a8d53dc689f6cbcbedc1e4e4cfd4846e02906a4c5f"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/lzma.cpython-312.pyc",
+          "python:lzma.pyc",
+          "1a064cd4ee32ec4c6f8d0e5dbd1ed1f6057a61d56ce80715ab3d8682052e4d47"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/mimetypes.cpython-312.pyc",
+          "python:mimetypes.pyc",
+          "eb71cfe77d5638966b2653c3ec6a098429c86f83af2a2779ef7f8f78038926ca"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/ntpath.cpython-312.pyc",
+          "python:ntpath.pyc",
+          "6f638bf70b04c53260ebd60d48573b79db575a93dd8cfd4ec6cf693282a42a60"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/operator.cpython-312.pyc",
+          "python:operator.pyc",
+          "72ad82ae929ff07da1df27420bcc6e1378ec2ee4ae4cfc2cf1f53bfcea1f11af"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/os.cpython-312.pyc",
+          "python:os.pyc",
+          "4bdbfb40c1a09346f01ec72ec90bb8fa9315b053128f04903cbbc8dc7504fb42"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/pathlib.cpython-312.pyc",
+          "python:pathlib.pyc",
+          "6f296efcd76c607bc2bdcd1997797bf3e2078eb941a4a7b02adbb2fb83650831"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/platform.cpython-312.pyc",
+          "python:platform.pyc",
+          "046abd518144b93dd4a039eb0148b919e3a21e78cf090a7eacc5021643345d91"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/posixpath.cpython-312.pyc",
+          "python:posixpath.pyc",
+          "ce0f41744715ac6b72bcf2b49f71eb645dd28a3ee537c8256b4abce691c61823"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/quopri.cpython-312.pyc",
+          "python:quopri.pyc",
+          "518a9a457e1313cd42630cf09638d9482c5ba98ed0f3aefe6436d9dea58c37b4"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/random.cpython-312.pyc",
+          "python:random.pyc",
+          "95a7dd4da6b22d6204cc4b789d85a90f26060af6180f3cc484a965d8a0f7811e"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/reprlib.cpython-312.pyc",
+          "python:reprlib.pyc",
+          "fd2f8562a3111c8230cd3a26b5d078317211c7219e5ed734ecc58bea18ce0a2f"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/runpy.cpython-312.pyc",
+          "python:runpy.pyc",
+          "457b6fdfc3c78433577de062060e526be07e06999949b72fba3276d957832b72"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/secrets.cpython-312.pyc",
+          "python:secrets.pyc",
+          "d544beeda83c4fb22bbe4f93bb23de16964a8b41fe700e28612473985afa7b8e"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/selectors.cpython-312.pyc",
+          "python:selectors.pyc",
+          "b2e7c716c7eb0255e9189390a285902c8ee1064710c7a6941edded8d7dc5c353"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/shutil.cpython-312.pyc",
+          "python:shutil.pyc",
+          "214a3a6b5aed640c75d06910e70d257e495e02d22a8413babd57ab21a0534f7c"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/signal.cpython-312.pyc",
+          "python:signal.pyc",
+          "6f0d9d0590dc060e6e8fa63fdf772e26dccfa143b5fa3b6487f9181409689d5f"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/socket.cpython-312.pyc",
+          "python:socket.pyc",
+          "8390122e307ec929237c832c74fa2b9a67b4ba8b44e727c9503197a7b844b57d"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/socketserver.cpython-312.pyc",
+          "python:socketserver.pyc",
+          "2241b751dee26e4ee1646862695119a52d9248a1b99bbd002c3b4dfcbf9ad623"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/ssl.cpython-312.pyc",
+          "python:ssl.pyc",
+          "9545085c83252779324eb16ccbbf7e463cce93d7fc08780414ccdf412311c34b"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/stat.cpython-312.pyc",
+          "python:stat.pyc",
+          "c474f89c24aae13c8252bc8fbf6d39bc651e59c3ec4fecae97077b40ed336d3f"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/string.cpython-312.pyc",
+          "python:string.pyc",
+          "e62343ac2660b32a7714795cd6a2a2327b03cb413e93db65f16949485ddc7a99"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/stringprep.cpython-312.pyc",
+          "python:stringprep.pyc",
+          "da8c2114a6393c68903ffc8f609f04b2941501d02c70c00d375bb4545abd9f58"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/struct.cpython-312.pyc",
+          "python:struct.pyc",
+          "970fb36670701d3404aa8f20f6bc44dea92b7c8f7db418f3872736b29ce2a7f5"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/subprocess.cpython-312.pyc",
+          "python:subprocess.pyc",
+          "8b109f2f57c1c0260941ec120297c9a4720fa66b06621082f763c8ab22ff008c"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/tempfile.cpython-312.pyc",
+          "python:tempfile.pyc",
+          "06a1decc6669e844e259f9d1fa54638036e35d6c1b9590b1f9f5af77bf4a0f95"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/textwrap.cpython-312.pyc",
+          "python:textwrap.pyc",
+          "01723283a3e912109f4a20f8e7a8304198af338cc80e060f6088fba95690cca1"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/threading.cpython-312.pyc",
+          "python:threading.pyc",
+          "3ed2f41f26972cb39a00e9da8f237f0b7effae23e6089afcbce53811b4750174"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/token.cpython-312.pyc",
+          "python:token.pyc",
+          "474be2ee5d0baaf94ad1b1cc2ff243e82f4d817790a01059a631e4ea91960714"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/tokenize.cpython-312.pyc",
+          "python:tokenize.pyc",
+          "0d84e1960b0d99f3fbc65fdb3065945cf6c8470e4577b6ac8b9ea6b5fe8b306d"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/traceback.cpython-312.pyc",
+          "python:traceback.pyc",
+          "5d2a6290fc3510a3693f4d717e042d9f4648db4a8f01474f56ad0ad90d723f86"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/types.cpython-312.pyc",
+          "python:types.pyc",
+          "c37b6802fa1459ee0ede43606540ca43db71d0d1e9aead13d4eb395639bd6a48"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/typing.cpython-312.pyc",
+          "python:typing.pyc",
+          "9022b50a10b984434c4bc33aa258c6421c3cfb1c856ae3eb8ed25f754f581683"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/uuid.cpython-312.pyc",
+          "python:uuid.pyc",
+          "4a6d6d9333aa109d1fc726c0cd49abe7a51eb7e8c820a6c3d007fb5760145738"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/warnings.cpython-312.pyc",
+          "python:warnings.pyc",
+          "3715c38fbcfd939f923fe43a59cba2a75c79a5d442e13ca8d61f39122f19cd30"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/weakref.cpython-312.pyc",
+          "python:weakref.pyc",
+          "d80acef59f13b94a6063c7705ae5b0b5e460fe84c5bfa95d61a4c373d2075265"
+        ],
+        [
+          "usr/lib/python3.12/__pycache__/zipimport.cpython-312.pyc",
+          "python:zipimport.pyc",
+          "c2251a33b6c6e0e7b586b045a3f44bffcc30ec4d5941cc85d1a87b18f1328275"
+        ],
+        [
+          "usr/lib/python3.12/collections/__pycache__/__init__.cpython-312.pyc",
+          "python:collections/__init__.pyc",
+          "6f17a75863a1348bfe485b3b91529f087f1f953e621c95a87caa8f2476ede19e"
+        ],
+        [
+          "usr/lib/python3.12/collections/__pycache__/abc.cpython-312.pyc",
+          "python:collections/abc.pyc",
+          "297983a86a596541139769e29abdad5c4c1bd011e3c52870f5e4bfb141e30810"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/__init__.cpython-312.pyc",
+          "python:email/__init__.pyc",
+          "7fb189f5047c15dfd59a0367a70a8047e45fd8e3ed93b09f820046d12bde2cee"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/_encoded_words.cpython-312.pyc",
+          "python:email/_encoded_words.pyc",
+          "c8b33f3de8207cf38d3de0a20fd1965b55771e8872f6a50ebbabb43ad6b36c60"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/_parseaddr.cpython-312.pyc",
+          "python:email/_parseaddr.pyc",
+          "7e94a056536de9cfc99d79a179d8f7fdf0dbe4de9fa64a5211d4c357fe55a7ed"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/_policybase.cpython-312.pyc",
+          "python:email/_policybase.pyc",
+          "04d295c7a081f1006f3038ea1e717c3f11c1ece24fdf3bc9e0fd4edaa2184335"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/base64mime.cpython-312.pyc",
+          "python:email/base64mime.pyc",
+          "773b5774e8f36bbf5f56ad432782aaf9ecfc25c63905d71ff1210af54ac97ef5"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/charset.cpython-312.pyc",
+          "python:email/charset.pyc",
+          "2f8f4b8ea06ae286263113c8516f83a01443453ea8388ce04770ccfae6c77c54"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/encoders.cpython-312.pyc",
+          "python:email/encoders.pyc",
+          "2fc763e0979a1b727842a8e8579c8a32ed3ef48bf425606b05a426030baa8d0b"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/errors.cpython-312.pyc",
+          "python:email/errors.pyc",
+          "db001ee9644302e460f3c24343d6d90d43d88d96a047afce5e83848201a402bb"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/feedparser.cpython-312.pyc",
+          "python:email/feedparser.pyc",
+          "e2d05499c092838dc87b401d4c1b05f4add5f427a83f83c01ebbbc972c0121c4"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/header.cpython-312.pyc",
+          "python:email/header.pyc",
+          "4ec2b8bc3c9306d20188297dd388d953a3e3b5066aff29faff461bc358e48807"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/iterators.cpython-312.pyc",
+          "python:email/iterators.pyc",
+          "539f9f4761a699a6fc90b47ffe4092737feca78e17a0a865a60c4681c6377f54"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/message.cpython-312.pyc",
+          "python:email/message.pyc",
+          "06870829c56dad99d0be4b66f523000c793509ba550204586e02e26f4ae5cd45"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/parser.cpython-312.pyc",
+          "python:email/parser.pyc",
+          "7293a29912ca332125b707fb5469e8905e5aace5ca034dac12beaa14a724831c"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/quoprimime.cpython-312.pyc",
+          "python:email/quoprimime.pyc",
+          "875abb04b6884cda5d66e3748e64709229baa229ea990fee8be6f2cc5ffb01fe"
+        ],
+        [
+          "usr/lib/python3.12/email/__pycache__/utils.cpython-312.pyc",
+          "python:email/utils.pyc",
+          "4a7d0ba4aad63cd118b89a657c050a620a8050acfb4fc4846c6d6153c6408766"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/__init__.cpython-312.pyc",
+          "python:encodings/__init__.pyc",
+          "eb6e01546c170e389f161f588cff0152c3d64dcadda9b04fb537f59b16adcc09"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/aliases.cpython-312.pyc",
+          "python:encodings/aliases.pyc",
+          "b2454d8349eee80d89ec732d1abe1b9184b04235e1c294919521b6a9aa300ce2"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/ascii.cpython-312.pyc",
+          "python:encodings/ascii.pyc",
+          "3e204a61a0ca885c8271a80b1cb6aa16eecdae90877d0edf0d6468d6c67d2a42"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/idna.cpython-312.pyc",
+          "python:encodings/idna.pyc",
+          "a30ac8251a3d6476f7562e589708b6343095866a12828fa68f7a61980e7bdf5c"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/latin_1.cpython-312.pyc",
+          "python:encodings/latin_1.pyc",
+          "772b1a4e382524c5315a81f9acd44e9034e8f4e5ff45ce08fc7340a3ce92c53f"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/utf_16.cpython-312.pyc",
+          "python:encodings/utf_16.pyc",
+          "40d20ff7cbc081a0b3570bab40bda59a8a30dcc73f54a60a9713716a25c16e65"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/utf_16_be.cpython-312.pyc",
+          "python:encodings/utf_16_be.pyc",
+          "b25d3490a07c1eb750231d4f1dab0bf0ba1d8b6ada30047d16798337d6ca89dd"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/utf_16_le.cpython-312.pyc",
+          "python:encodings/utf_16_le.pyc",
+          "4d8a2d817995826badc9548a57259db0f4ec5b452173f3f0fc97fd1ee03ccefe"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/utf_32.cpython-312.pyc",
+          "python:encodings/utf_32.pyc",
+          "79f7b424fedb57d3a86b06e7a3d639d6e8be1af175fac99488b901f9c4463b58"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/utf_32_be.cpython-312.pyc",
+          "python:encodings/utf_32_be.pyc",
+          "51bebe626adebdfda4988c0c60f6a4deeb4528ee1a1ebd84481d9e46286cf9d7"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/utf_32_le.cpython-312.pyc",
+          "python:encodings/utf_32_le.pyc",
+          "b5dfa3895aa7b0561bea81c80dbeeef6b85473f7864926e22a5a22a1e9ff6a44"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/utf_8.cpython-312.pyc",
+          "python:encodings/utf_8.pyc",
+          "44a82b63c70b6d7d9148a429b1236db59b21a6496f81679235a298092fd3f329"
+        ],
+        [
+          "usr/lib/python3.12/encodings/__pycache__/utf_8_sig.cpython-312.pyc",
+          "python:encodings/utf_8_sig.pyc",
+          "c2e02099328fb5fbadd1456d29c11db205d456eb096fd8983c492c881a3695c2"
+        ],
+        [
+          "usr/lib/python3.12/html/__pycache__/__init__.cpython-312.pyc",
+          "python:html/__init__.pyc",
+          "07ebd4326eb424af722e73b0070eb79dc34cd728b9787a4c164a6af8c671ca6d"
+        ],
+        [
+          "usr/lib/python3.12/html/__pycache__/entities.cpython-312.pyc",
+          "python:html/entities.pyc",
+          "16ee6339cc73840e9c7dd073f4b4fc494c52e0d826fbb79d803f3382293c7de5"
+        ],
+        [
+          "usr/lib/python3.12/http/__pycache__/__init__.cpython-312.pyc",
+          "python:http/__init__.pyc",
+          "d878d6ce165c5dc7a6d57ca981db1b433d2e472e6399ed264cc8518ee99e4b55"
+        ],
+        [
+          "usr/lib/python3.12/http/__pycache__/client.cpython-312.pyc",
+          "python:http/client.pyc",
+          "ae5a7b0b1e955d9d85e4325cb8fc8d45bfdfaf54d44e4b98e3bb72705a04d883"
+        ],
+        [
+          "usr/lib/python3.12/http/__pycache__/server.cpython-312.pyc",
+          "python:http/server.pyc",
+          "3e74231cacfcf360347242c8696d4fe16607606aabb0cc313f3388870519670b"
+        ],
+        [
+          "usr/lib/python3.12/importlib/__pycache__/__init__.cpython-312.pyc",
+          "python:importlib/__init__.pyc",
+          "38d9dd67725521c4f22a2a74c0557b86d4832983171c99ff74db130019719e22"
+        ],
+        [
+          "usr/lib/python3.12/importlib/__pycache__/_abc.cpython-312.pyc",
+          "python:importlib/_abc.pyc",
+          "1b04009b4ef8c389290c1c2411601722ea4b7017f4d637ac985e0d56ec4a7400"
+        ],
+        [
+          "usr/lib/python3.12/importlib/__pycache__/_bootstrap.cpython-312.pyc",
+          "python:importlib/_bootstrap.pyc",
+          "d83171d4aded5ad330d0e78add799f5024b45a36aa146f578fdf47c90d538f3b"
+        ],
+        [
+          "usr/lib/python3.12/importlib/__pycache__/_bootstrap_external.cpython-312.pyc",
+          "python:importlib/_bootstrap_external.pyc",
+          "f093d7ea2deb1bdbbeeea78e826c02a89f3aaff7b1862c50239f907440643c11"
+        ],
+        [
+          "usr/lib/python3.12/importlib/__pycache__/machinery.cpython-312.pyc",
+          "python:importlib/machinery.pyc",
+          "1e5bcb9cddf0472bf28b35e9242ddf970db9d4f2375785fa52e3c826c66a10c4"
+        ],
+        [
+          "usr/lib/python3.12/importlib/__pycache__/util.cpython-312.pyc",
+          "python:importlib/util.pyc",
+          "8a8adae08700dde71659ed5e376418f0b5c0dabb527991ff6620e50244dae4c8"
+        ],
+        [
+          "usr/lib/python3.12/json/__pycache__/__init__.cpython-312.pyc",
+          "python:json/__init__.pyc",
+          "239dd67e9900ee3dd345dc2846e9d892f486911a3f5b82a507880986b94b4e20"
+        ],
+        [
+          "usr/lib/python3.12/json/__pycache__/decoder.cpython-312.pyc",
+          "python:json/decoder.pyc",
+          "df795d1c64679424ee762b2a66b8f75eddc387a640f601577f115cef1e5fdf37"
+        ],
+        [
+          "usr/lib/python3.12/json/__pycache__/encoder.cpython-312.pyc",
+          "python:json/encoder.pyc",
+          "6b56a7ac7e2bb9a3f088364615534cda4436617ba65a541e93e32f06e6a3c48c"
+        ],
+        [
+          "usr/lib/python3.12/json/__pycache__/scanner.cpython-312.pyc",
+          "python:json/scanner.pyc",
+          "aa09e0beaf67aeb5cf345525abfdf5d59a40910c4ea9aa3b45320cf304d5e986"
+        ],
+        [
+          "usr/lib/python3.12/re/__pycache__/__init__.cpython-312.pyc",
+          "python:re/__init__.pyc",
+          "05be833dfa79c6660cb07786b09bafedc8f87884d5c491a5125ded24ea23adf7"
+        ],
+        [
+          "usr/lib/python3.12/re/__pycache__/_casefix.cpython-312.pyc",
+          "python:re/_casefix.pyc",
+          "0ecfe9d90ef4a4ce89d0cbfcfa44be183d4d018dfeb51f21ce64eb542a5afd65"
+        ],
+        [
+          "usr/lib/python3.12/re/__pycache__/_compiler.cpython-312.pyc",
+          "python:re/_compiler.pyc",
+          "4bdf68e4302a9507b69f497f3ba7ccc9f65bde032d2841ced632152882ea5d0c"
+        ],
+        [
+          "usr/lib/python3.12/re/__pycache__/_constants.cpython-312.pyc",
+          "python:re/_constants.pyc",
+          "0b6d34dda51664a074da5cae3f5db26420f42761efd412541db0435ba17c07f1"
+        ],
+        [
+          "usr/lib/python3.12/re/__pycache__/_parser.cpython-312.pyc",
+          "python:re/_parser.pyc",
+          "ab49fbea865a5906ae3077ac038980a99d12fa1ed3821f1b0c42566d135ead70"
+        ],
+        [
+          "usr/lib/python3.12/urllib/__pycache__/__init__.cpython-312.pyc",
+          "python:urllib/__init__.pyc",
+          "16da9831cd8e779e5521e3f31c0b08120a4120d99fb36e46eaf95071e62cf988"
+        ],
+        [
+          "usr/lib/python3.12/urllib/__pycache__/error.cpython-312.pyc",
+          "python:urllib/error.pyc",
+          "6a7a9d8379865560eab9e08a2cd681e0001a7289422cc5e7641bf22712dd9b10"
+        ],
+        [
+          "usr/lib/python3.12/urllib/__pycache__/parse.cpython-312.pyc",
+          "python:urllib/parse.pyc",
+          "162f6dcba3ae9ec98ce5dcebc0ced86b6f1adbaea3e1e3f286785924e9f82949"
+        ],
+        [
+          "usr/lib/python3.12/urllib/__pycache__/request.cpython-312.pyc",
+          "python:urllib/request.pyc",
+          "bc95b61539a135b57f690bc0d50279522a79bd2a2e9d9c546626af82cce37ea8"
+        ],
+        [
+          "usr/lib/python3.12/urllib/__pycache__/response.cpython-312.pyc",
+          "python:urllib/response.pyc",
+          "55577946fbcfbb5a8227ac9e009412b472aa3492120bd869480b0359dd6a088c"
+        ]
+      ]
+    },
+    {
+      "file": "simdjson-3.10.1-r0.apk",
+      "sha256": "58ce6ca9b8e55a1f8c370af49832ba2f8dda07cb54a63ddf1dc915a5d27712b0",
+      "license": "Apache-2.0",
+      "origin": "simdjson",
+      "revision": "4870e167116b803d074ed670b3d034dc647d202c",
+      "entries": [
+        [
+          "usr/lib/libsimdjson.so.23.0.0",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_simdjson.so",
+          "6d2ab699920cab040765aa4b3ba73c5eb1cc3ac7398d5156f6fab01e007722d0"
+        ]
+      ]
+    },
+    {
+      "file": "simdutf-5.6.3-r0.apk",
+      "sha256": "cdda1f834ea69b88f9b1f959c9a44946e6d6db3b0682982a11afef958705a4f9",
+      "license": "Apache-2.0 OR MIT",
+      "origin": "simdutf",
+      "revision": "6b3723803c6f6955c86efaa065d09bad0939523f",
+      "entries": [
+        [
+          "usr/lib/libsimdutf.so.11.0.0",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_simdutf.so",
+          "309353c379eed06456d60f546508267447b821ba49a8ce75c0f5f8ff149b10a8"
+        ]
+      ]
+    },
+    {
+      "file": "sqlite-libs-3.48.0-r4.apk",
+      "sha256": "0e4e80c156f65307d0b35c4caf5771fae2a8c3d7f5ffb642a72d13e9c6d3cd14",
+      "license": "blessing",
+      "origin": "sqlite",
+      "revision": "ee0eac4d746e3a414cacb3186b3577ccc4342c07",
+      "entries": [
+        [
+          "usr/lib/libsqlite3.so.0.8.6",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_sqlite3.so",
+          "ad6c76accf651494cce4ff14905f7b2ddda081701cd3f66d758e05c6d1adeb0a"
+        ]
+      ]
+    },
+    {
+      "file": "xz-libs-5.8.5-r0.apk",
+      "sha256": "c0a16cf894fdf519b2267c34243452c3fed9120dd9d528eafda7ce249c1212b1",
+      "license": "GPL-2.0-or-later AND 0BSD AND Public-Domain AND LGPL-2.1-or-later",
+      "origin": "xz",
+      "revision": "72d3c0c786a88a31a62cecf20379a47242a4dbf3",
+      "entries": [
+        [
+          "usr/lib/liblzma.so.5.8.5",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_lzma.so",
+          "cb4312df028b4983634ac161ec6944af1b6c1f5e849434bff1151ed35fc2de79"
+        ]
+      ]
+    },
+    {
+      "file": "zstd-libs-1.6.0-r1.apk",
+      "sha256": "139aa97b7eb459a70f97f59ad7072b1cddd2ca607e4950d4f9b4b9c2f581a226",
+      "license": "BSD-3-Clause OR GPL-2.0-or-later",
+      "origin": "zstd",
+      "revision": "830652b9a76f070b8a2dd05979fe7e7475418a17",
+      "entries": [
+        [
+          "usr/lib/libzstd.so.1.6.0",
+          "src/android/app/src/main/jniLibs/arm64-v8a/libagent_zstd.so",
+          "6cf4f35110e1e5121ff2422fdd5e1a86791168c6e592a7455b35ee660b172e62"
+        ]
+      ]
+    }
+  ],
+  "python": {
+    "entries": [
+      "__future__.pyc",
+      "_collections_abc.pyc",
+      "_compression.pyc",
+      "_strptime.pyc",
+      "_weakrefset.pyc",
+      "abc.pyc",
+      "base64.pyc",
+      "bisect.pyc",
+      "bz2.pyc",
+      "calendar.pyc",
+      "codecs.pyc",
+      "collections/__init__.pyc",
+      "collections/abc.pyc",
+      "contextlib.pyc",
+      "copy.pyc",
+      "copyreg.pyc",
+      "datetime.pyc",
+      "email/__init__.pyc",
+      "email/_encoded_words.pyc",
+      "email/_parseaddr.pyc",
+      "email/_policybase.pyc",
+      "email/base64mime.pyc",
+      "email/charset.pyc",
+      "email/encoders.pyc",
+      "email/errors.pyc",
+      "email/feedparser.pyc",
+      "email/header.pyc",
+      "email/iterators.pyc",
+      "email/message.pyc",
+      "email/parser.pyc",
+      "email/quoprimime.pyc",
+      "email/utils.pyc",
+      "encodings/__init__.pyc",
+      "encodings/aliases.pyc",
+      "encodings/ascii.pyc",
+      "encodings/idna.pyc",
+      "encodings/latin_1.pyc",
+      "encodings/utf_16.pyc",
+      "encodings/utf_16_be.pyc",
+      "encodings/utf_16_le.pyc",
+      "encodings/utf_32.pyc",
+      "encodings/utf_32_be.pyc",
+      "encodings/utf_32_le.pyc",
+      "encodings/utf_8.pyc",
+      "encodings/utf_8_sig.pyc",
+      "enum.pyc",
+      "fnmatch.pyc",
+      "functools.pyc",
+      "genericpath.pyc",
+      "getpass.pyc",
+      "hashlib.pyc",
+      "hmac.pyc",
+      "html/__init__.pyc",
+      "html/entities.pyc",
+      "http/__init__.pyc",
+      "http/client.pyc",
+      "http/server.pyc",
+      "importlib/__init__.pyc",
+      "importlib/_abc.pyc",
+      "importlib/_bootstrap.pyc",
+      "importlib/_bootstrap_external.pyc",
+      "importlib/machinery.pyc",
+      "importlib/util.pyc",
+      "io.pyc",
+      "ipaddress.pyc",
+      "json/__init__.pyc",
+      "json/decoder.pyc",
+      "json/encoder.pyc",
+      "json/scanner.pyc",
+      "keyword.pyc",
+      "linecache.pyc",
+      "locale.pyc",
+      "lzma.pyc",
+      "mimetypes.pyc",
+      "ntpath.pyc",
+      "operator.pyc",
+      "os.pyc",
+      "pathlib.pyc",
+      "platform.pyc",
+      "posixpath.pyc",
+      "quopri.pyc",
+      "random.pyc",
+      "re/__init__.pyc",
+      "re/_casefix.pyc",
+      "re/_compiler.pyc",
+      "re/_constants.pyc",
+      "re/_parser.pyc",
+      "reprlib.pyc",
+      "runpy.pyc",
+      "secrets.pyc",
+      "selectors.pyc",
+      "shutil.pyc",
+      "signal.pyc",
+      "socket.pyc",
+      "socketserver.pyc",
+      "ssl.pyc",
+      "stat.pyc",
+      "string.pyc",
+      "stringprep.pyc",
+      "struct.pyc",
+      "subprocess.pyc",
+      "tempfile.pyc",
+      "textwrap.pyc",
+      "threading.pyc",
+      "token.pyc",
+      "tokenize.pyc",
+      "traceback.pyc",
+      "types.pyc",
+      "typing.pyc",
+      "urllib/__init__.pyc",
+      "urllib/error.pyc",
+      "urllib/parse.pyc",
+      "urllib/request.pyc",
+      "urllib/response.pyc",
+      "uuid.pyc",
+      "warnings.pyc",
+      "weakref.pyc",
+      "zipimport.pyc",
+      "LICENSE.txt"
+    ],
+    "sha256": "9672d3bcdfadd893635364d80866ed53cda7aaa8c920e60eeed010e5afb3ffe1"
+  },
+  "mcp": {
+    "entries": [
+      "__main__.py",
+      "daemon.py",
+      "transport/__init__.py",
+      "utils/__init__.py",
+      "transport/http.py",
+      "transport/post.py",
+      "utils/config.py",
+      "logging/__init__.py"
+    ],
+    "sha256": "fe9928059c375992e3e80ddcd825afafbf49cfbbb7e7037d88694e2020f179e0"
+  },
+  "vad": {
+    "file": "RealTimeCutVADLibraryForAndroid-1.0.5.aar",
+    "sha256": "51190b2ff526a48591f9fe3ead5c526f0a5a52b0eb672436f90300951de7a3b5",
+    "url": "https://jitpack.io/com/github/helloooideeeeea/RealTimeCutVADLibraryForAndroid/1.0.5/RealTimeCutVADLibraryForAndroid-1.0.5.aar"
+  },
+  "coreFiles": [
+    {
+      "path": "src/android/app/src/main/assets/agent-runtime/runtime.txt",
+      "sha256": "ba77c32e8c64146b536e03be3d6b9b7d7e230e80444e3f423e30da9f7b9b1a84"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/FREEHAND-LICENSE",
+      "sha256": "7df20dcdf9197e9945c14858d41c60f11b52b93e5b69e2b63416b874d598d322"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/THIRD_PARTY_NOTICES.md",
+      "sha256": "d979eb3551f9fdc01cc002607697589dc7a8ab87f66b56ee7f97401b4df7aa1b"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/freehand.py",
+      "sha256": "af8c3ff959675d38d00158fa14ec907b4168becfa1d34f162334797aa3f961ed"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/pi.mjs",
+      "sha256": "558bef80e27746dc62e7b16e11d93843feaeae6779a7585cf31ae96913ed7549"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/runtime/__init__.py",
+      "sha256": "f92f6f61e2cfb53414d2491f9656d31c86abeac5f20003eabed28b83333b8877"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/runtime/agent.py",
+      "sha256": "0b518e3ca16cd681bd0204f107400dcc62686e461b53aef1703b69719939abba"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/runtime/auth.py",
+      "sha256": "78c6b7de40ef6d20244318ef923485a5199ae244ea80e6285c8a7e6e7b62ecb2"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/runtime/calltrace.py",
+      "sha256": "3c5a169fbcd62eae40617717a2c4673092ba7cf2116e92784066eac128b694f9"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/runtime/compaction.py",
+      "sha256": "0ad7fe3786ed42e9aea368d79c4ed0f330bfb518df3a8bb27e22bb02561f1188"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/runtime/progress.py",
+      "sha256": "25f60499c29b53dd9c724105b07adda95262461de8b622378760844184957542"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/runtime/providers.py",
+      "sha256": "118f40a569cbba916dba6076b7648aebc946b37784767b45d026c68219f0dc21"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/runtime/shellenv.py",
+      "sha256": "05350892dd6ba03e971f3a09627491728dc404ef2c740a5a6212248aab5fdeff"
+    }
+  ]
+}

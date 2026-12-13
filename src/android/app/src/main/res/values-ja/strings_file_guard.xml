@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [FEAT-261121-06] Delete confirmation for protected folders: the dialog,
+     its notification, and the switches in Settings. -->
+<resources>
+    <string name="file_guard_title_delete">2Agent がファイルを削除しようとしています</string>
+    <string name="file_guard_title_replace">2Agent がファイルを置き換えようとしています</string>
+    <string name="file_guard_row_folder">フォルダ</string>
+    <string name="file_guard_row_files">ファイル</string>
+    <string name="file_guard_row_asked_by">要求元</string>
+    <string name="file_guard_asker_terminal">ターミナル</string>
+    <string name="file_guard_asker_untitled_chat">無題のチャット</string>
+    <string name="file_guard_more_waiting">ほか %1$d 件が待機中</string>
+    <string name="file_guard_consequence_delete">許可すると、ファイルは完全に削除され、元に戻せません。コマンドは回答があるまで待機します。</string>
+    <string name="file_guard_consequence_replace">許可すると、既存のファイルが置き換えられ、現在の内容は元に戻せません。コマンドは回答があるまで待機します。</string>
+    <string name="file_guard_other_requests">ほか %1$d 件のリクエストが待機中</string>
+    <string name="file_guard_allow_once">1 回だけ許可</string>
+    <string name="file_guard_allow_session">このチャットでこのフォルダを許可</string>
+    <string name="file_guard_allow_terminal">再起動までこのフォルダを許可</string>
+    <string name="file_guard_deny">許可しない</string>
+    <string name="file_guard_stop_command">このコマンドを停止</string>
+    <string name="file_guard_notif_channel">ファイル削除のリクエスト</string>
+    <string name="file_guard_notif_title">2Agent があなたの回答を待っています</string>
+    <string name="file_guard_notif_body_delete">コマンドが %1$s のファイルを削除しようとしています。2Agent を開いて許可または拒否してください。</string>
+    <string name="file_guard_notif_body_replace">コマンドが %1$s のファイルを置き換えようとしています。2Agent を開いて許可または拒否してください。</string>
+    <string name="file_guard_settings_header">削除の保護</string>
+    <string name="file_guard_settings_footer">New shell processes can read protected folders, but cannot change or delete their contents. File tools ask before replacing a file, not when creating or appending. Reopen the terminal after changes.</string>
+    <string name="file_guard_settings_shared">共有フォルダ</string>
+    <string name="file_guard_settings_memory">記憶</string>
+    <string name="file_guard_settings_skills">スキル</string>
+    <string name="file_guard_settings_mcp_servers">MCP サーバー</string>
+    <string name="file_guard_settings_workspace">チャットのワークスペース</string>
+    <string name="file_guard_settings_workspace_desc">Shell access becomes read-only. Use file tools for writes.</string>
+    <string name="file_guard_mount_confirm">Protect against replacement</string>
+    <string name="file_guard_mount_confirm_desc">Shell access is read-only. File tools ask before replacing files in writable folders.</string>
+</resources>

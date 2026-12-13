@@ -1,136 +1,68 @@
-> **2Agent** — downstream build maintained by Ktwo, based on [Zhou-Shilin/Aether](https://github.com/Zhou-Shilin/Aether) (GPL-3.0).
-
 <p align="center">
-  <img src="app/src/main/res/drawable-nodpi/aether_mark.png" width="128" height="128" alt="2Agent · Pi + FreeHand">
+  <img src="docs/brand/2agent.png" width="100" height="100" alt="2Agent 图标">
 </p>
 
 <h1 align="center">2Agent</h1>
 
-<p align="center">
-  <strong>Soar with local AI.</strong><br>
-  A stunning, localized, highly extensible general-purpose AI Agent for Android, iOS and macOS.
-</p>
+<p align="center">在同一个 Android 对话中切换 Minis、FreeHand 和 Pi，继续使用原来的模型、记录和工作目录。</p>
 
 <p align="center">
-  <a href="README_zh.md">中文</a> •
-  <a href="#-visuals--experience">Visuals & Experience</a> •
-  <a href="#-high-extensibility">Extensions</a> •
-  <a href="#-core-features">Core Features</a> •
-  <a href="https://aether.baimoqilin.com/docs">Documentation</a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-2758D9.svg" alt="GPL v3"></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B-218862.svg" alt="Android 8.0 及以上">
+  <img src="https://img.shields.io/badge/ABI-arm64--v8a-374151.svg" alt="arm64-v8a">
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.16.4%20(54)-6254DD.svg" alt="1.16.4 (54)"></a>
 </p>
 
-<p align="center">
-  <a href="https://apps.apple.com/app/id6793855391">
-    <img alt="Download on the App Store" height="48" src="public/badge-appstore.svg" />
-  </a>
-  &nbsp;
-  <a href="https://github.com/Zhou-Shilin/Aether/releases">
-    <img alt="Get the APK on GitHub" height="48" src="public/badge-android.svg" />
-  </a>
-</p>
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="BUILDING.md">源码构建</a> · <a href="CHANGELOG.md">更新记录</a> · <a href="SECURITY.md">安全说明</a></p>
 
-<p align="center">
-  <table>
-    <tr>
-      <td><img src="public/welcome.jpg" width="280"></td>
-      <td><img src="public/agentmode.jpg" width="280"></td>
-      <td><img src="public/chat.jpg" width="280"></td>
-      <td><img src="public/research.jpg" width="280"></td>
-    </tr>
-  </table>
-</p>
+2Agent 是基于 [OpenMinis 1.16](https://github.com/OpenMinis/OpenMinis/tree/91901db77349579890c2449d607a19e93caf5274) 开发的 Android AI 助手。你可以在手机上用自然语言处理文件、调用设备工具、连接 MCP 服务，或让不同的 Agent 核心接续同一项任务。应用不附带模型账号，需自行配置服务商。
 
----
+## 三个核心，共用一个对话
 
-## 🌪️ Aether 
+| 核心 | 运行方式 | 工具调度 |
+| --- | --- | --- |
+| **Minis** | 默认的 Kotlin 原生循环 | 支持并行调用和读写顺序控制 |
+| **FreeHand** | Python 运行 Microsoft FreeHand 0.1.5 的 `Agent.run_turn()` | 逐项向宿主请求工具 |
+| **Pi** | Node.js 运行 Pi Agent Core 1.9.1 的 `runAgentLoop()` | 按调用顺序等待宿主回执 |
 
-> "When the great Peng bird journeys to the Southern Ocean, it flaps the water for three thousand miles, spiraling upward on a whirlwind (*Aether/Fuyao*) to ninety thousand miles, and travels for six months before resting."
+核心决定下一步请求模型、使用工具还是结束。Android 宿主负责模型连接、流式输出、对话持久化、上下文压缩、权限确认与用量统计。切换核心不会替换模型，也不需要复制聊天记录。外部核心接入的是调度循环，不是两套完整的命令行客户端。
 
-**Aether** is dedicated to bringing a modern, local AI Agent experience to mobile and desktop devices (Android, iOS, and macOS). Built on top of the Pi framework, it pairs a minimalist, polished UI with immense extensibility, seamless tool calling, and full extension ecosystem support.
+## 快速开始
 
-## 🧩 High Extensibility
+1. 使用 **ARM64、Android 8.0（API 26）或更高版本** 的设备。按 [构建指南](BUILDING.md) 生成并安装 APK，应用 ID 为 `top.ktwo.twoagent.tricore`。
+2. 在设置中添加模型服务商，选择模型，先用默认的 Minis 核心发送消息。
+3. 如需运行命令、交互终端或外部核心，准备支持 `su` 和私有挂载的 Root 环境。在 **设置 → 存储 → 手机工作目录** 中检测运行环境。
+4. 打开聊天右上角 **⋮ → 核心与运行环境**，点击 **自检双核心**。测试使用本地模拟回复，不请求在线模型。等待当前任务结束后，选择要使用的核心并点击 **应用**。
 
-Aether natively supports loading standard [Pi Extensions](https://github.com/earendil-works/pi). To bring TUI-oriented extensions seamlessly to mobile touchscreens, Aether provides a rich **Extension API** allowing extensions to inject custom settings cards, interactive composer widgets, overlay transcript viewers, prompt interceptors, and semantic tool titles.
+> **Root 不是聊天的前提。** Android Chroot 使用手机自己的 `/system/bin/sh` 和系统工具。Root 只负责准备运行环境，执行任务前会降至应用 UID。若授权或目录保护无法建立，命令会停止，不会自动重放，也不会降级到 PRoot。
 
-| Extension | Description | Repository |
-| :--- | :--- | :--- |
-| **Pi Web Access*** | Web search across 20+ providers (OpenAI, Brave, Exa, Tavily, Perplexity, Gemini, SearXNG), GitHub repo cloning, PDF extraction, and YouTube/video understanding with native settings and transcript cards. | [AetherExtensions/pi-web-access](https://github.com/AetherExtensions/pi-web-access) |
-| **Pi MCP Adapter*** | Model Context Protocol (MCP) gateway supporting Stdio, Streamable HTTP, SSE, and Unix domain sockets with lazy loading, token-saving tool discovery, interactive OAuth authentication, and a visual server management GUI. | [AetherExtensions/pi-mcp-adapter](https://github.com/AetherExtensions/pi-mcp-adapter) |
-| **Pi Subagents*** | Claude Code-style autonomous sub-agents with parallel background execution, mid-run steering, live widget & FleetView cards above the composer, conversation overlay viewer, and `@handle` prompt mentions. | [AetherExtensions/pi-subagents](https://github.com/AetherExtensions/pi-subagents) |
+## 文件与权限
 
-*\* means it's an official extension adapted by the Aether team. Add your extension to the list by [submitting a PR](https://github.com/Zhou-Shilin/Aether/pulls).*
+- **手机目录**：首次建目录前已获所有文件访问权限时，优先使用 `Documents/2Agent/<会话 ID>/`；否则优先使用应用专属 Documents 目录。切换权限不会自动搬移已有会话文件。
+- **路径**：脚本使用相对路径或 `$MINIS_WORKSPACE`。文件工具兼容 `/var/minis/workspace/`；`minis://` 仅用作应用内资源链接。没有独立 Linux 系统镜像，不要假设存在 `apk`、`apt`、`pip` 或 `npm`。
+- **删除保护**：受保护目录在新 Shell 中只读。原生文件工具可在有写权限的目录中新建和追加；替换原文件前按策略确认。回收站启用时尝试保存旧内容。更改保护设置后请重新打开已有终端。
+- **数据流向**：模型请求会传给你选择的服务商，MCP 调用会传给相应服务。请勿将令牌、私人文件或未经脱敏的诊断日志发到公开 Issue。
 
-Extensions can be installed directly as zip packages in **Settings → Extensions → Import extension**.
+## 开发
 
-For extension development documentation, see <https://aether.baimoqilin.com/docs/extensions/overview.md>.
+```bash
+git clone https://github.com/kktwo2923-creator/2Agent.git
+cd 2Agent
+node tools/bridge.test.mjs
+```
 
+上面的测试需要 Node.js 22.19+ 和 Python 3.12，不依赖手机、Root 或模型密钥。Android 构建还需要 SDK、NDK、Go 和交叉编译工具链，详见 [BUILDING.md](BUILDING.md)。
 
-## 📱 Visuals & Experience
+| 目录 | 内容 |
+| --- | --- |
+| [`src/android`](src/android) | Android 工程、Kotlin/Compose 界面、原生助手和测试 |
+| [`src/shared`](src/shared) | 共用数据、规则和手册源文件 |
+| [`tools`](tools) | 开发工具、依赖校验、解释器入口和 MCP 源码 |
+| [`deps/rclone-mobile`](deps/rclone-mobile) | 备份与网络组件的 Go 绑定 |
+| [`docs`](docs) | 设计、验证、上游许可和构建快照 |
 
-Aether's UI and interactions are heavily inspired by excellent, mature applications like ChatGPT, Codex CLI/App, Gemini, and Poco Agent. Every animation and interaction detail has been carefully polished to break the stereotype that "open-source means cheap and unrefined."
+## 项目沿革与许可
 
-<p align="center">
-  <table>
-    <tr>
-      <td><img src="public/input_bar.jpg" width="280"></td>
-      <td><img src="public/tool_execution.jpg" width="280"></td>
-      <td><img src="public/msg_options.jpg" width="280"></td>
-    </tr>
-  </table>
-</p>
+本仓库原名 **Pi-Agent**。旧的 Aether 路线保存在 [`legacy/pi-agent`](https://github.com/kktwo2923-creator/2Agent/tree/legacy/pi-agent)，原开发分支 [`feat/2agent-minis`](https://github.com/kktwo2923-creator/2Agent/tree/feat/2agent-minis) 仍可查阅。当前 `main` 为 OpenMinis 路线的 Android 三核心版本，不能据此推断旧版包可直接覆盖安装。
 
-
-## ✨ Core Features
-
-- **Stunning UI & Silky Smooth Interactions**: Distilling the design essence of top-tier apps like ChatGPT to create a minimalist, modern, and elegant interface.
-- **Pi Harness Kernel**: Powered by the Pi framework, providing the widest LLM provider compatibility and a lightweight, highly efficient Agent execution engine.
-- **Extreme Extensibility**: Inherits Pi's complete extension model while providing Aether's proprietary Script Extensions and Native Mods system to deeply customize mobile UI, settings, composer widgets, and runtime behavior.
-- **Built-in Alpine VM**: Includes an automatically installed Alpine Linux environment to run shell commands and tools out of the box.
-- **System File Manager Access** (Android): After initializing Alpine, select **Aether (Alpine)** in the system Files app or SAF document picker's sidebar to browse the environment and `/workspace`, create, edit, rename, delete, or copy files between Alpine and device storage. Changes apply directly to the files used by proot. System mounts such as `/dev`, `/proc`, and `/sys` are excluded.
-- **Extensible Host Control**: Supports optional Shizuku and Termux integration for direct device manipulation and automation. (Android only)
-
-
-## 🚀 Quick Start
-
-In the native AZ chat, use **Pi / FreeHand** below the model to choose the engine for the next turn. Both use the same composer, history and configured model. The bundled FreeHand core needs Python 3 in Alpine, installed on first send if missing. Its local shell is independent of Pi extensions, Phone Use and Chrome tools.
-
-See <https://aether.baimoqilin.com/docs/quickstart>.
-
-
-## 🤝 Contributing
-
-This project is being developed sporadically by a 15yo student during their spare time (⁠ʘ⁠ᴗ⁠ʘ⁠✿⁠). Aether is still actively iterating and being polished. If you like this project, please consider giving it a ⭐ Star, or submit PRs and Issues to help make Aether even better!
-
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/R6R2131N5X)
-
-[![Afdian](https://img.shields.io/badge/Afdian-Sponsor-946ce6?style=social&logo=afdian)](https://afdian.com/a/BaimoQilin)
-
-
-## Special Thanks
-
-- OpenAI Codex
-- Google Gemini
-- [Linux DO Community](https://linux.do/)
-
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=Zhou-Shilin%2FAether&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Zhou-Shilin/Aether&type=date&theme=dark&legend=top-left&sealed_token=EU5gsuVcs_Ravu88uM-u6K0mIGb0JVSVe65e7hxAoH_ZncZr6UgJy4gc1g-EF61t1btQdTyt7Nyo89r9dQvgFzXlIL8P9ebP6orOqbiVMs7vueE4DyTGaIWho_-VEiLYzE6mW76DqgnU00qG0i_JZmFL08ZPdWMRv0hEkUK9NQi_fBuUMqSOqYQNCMO6" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Zhou-Shilin/Aether&type=date&legend=top-left&sealed_token=EU5gsuVcs_Ravu88uM-u6K0mIGb0JVSVe65e7hxAoH_ZncZr6UgJy4gc1g-EF61t1btQdTyt7Nyo89r9dQvgFzXlIL8P9ebP6orOqbiVMs7vueE4DyTGaIWho_-VEiLYzE6mW76DqgnU00qG0i_JZmFL08ZPdWMRv0hEkUK9NQi_fBuUMqSOqYQNCMO6" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=Zhou-Shilin/Aether&type=date&legend=top-left&sealed_token=EU5gsuVcs_Ravu88uM-u6K0mIGb0JVSVe65e7hxAoH_ZncZr6UgJy4gc1g-EF61t1btQdTyt7Nyo89r9dQvgFzXlIL8P9ebP6orOqbiVMs7vueE4DyTGaIWho_-VEiLYzE6mW76DqgnU00qG0i_JZmFL08ZPdWMRv0hEkUK9NQi_fBuUMqSOqYQNCMO6" />
- </picture>
-</a>
-
----
-
-## 📄 License
-
-This project is licensed under the **GPL-3.0 License**.
-
----
-
-<p align="center">
-  Built with ❤️ by Shilin "BaimoQilin" Zhou.
-</p>
+本项目按 [GNU General Public License v3.0](LICENSE)（`GPL-3.0-only`）发布，不提供任何担保。第三方组件保留各自的版权与许可，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。欢迎阅读 [贡献指南](CONTRIBUTING.md) 后提交改进。

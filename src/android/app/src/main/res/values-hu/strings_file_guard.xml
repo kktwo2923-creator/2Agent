@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [FEAT-261121-06] Delete confirmation for protected folders: the dialog,
+     its notification, and the switches in Settings. -->
+<resources>
+    <string name="file_guard_title_delete">A 2Agent fájlokat szeretne törölni</string>
+    <string name="file_guard_title_replace">A 2Agent fájlokat szeretne lecserélni</string>
+    <string name="file_guard_row_folder">Mappa</string>
+    <string name="file_guard_row_files">Fájlok</string>
+    <string name="file_guard_row_asked_by">Kérte</string>
+    <string name="file_guard_asker_terminal">Terminál</string>
+    <string name="file_guard_asker_untitled_chat">Névtelen csevegés</string>
+    <string name="file_guard_more_waiting">és még %1$d vár</string>
+    <string name="file_guard_consequence_delete">Ha engedélyezi, a fájlok véglegesen törlődnek, és nem állíthatók vissza. A parancs addig vár, amíg nem válaszol.</string>
+    <string name="file_guard_consequence_replace">Ha engedélyezi, a meglévő fájlok lecserélődnek, és jelenlegi tartalmuk nem állítható vissza. A parancs addig vár, amíg nem válaszol.</string>
+    <string name="file_guard_other_requests">Még %1$d kérés vár</string>
+    <string name="file_guard_allow_once">Engedélyezés egyszer</string>
+    <string name="file_guard_allow_session">Mappa engedélyezése ehhez a csevegéshez</string>
+    <string name="file_guard_allow_terminal">Engedélyezés a mappához újraindításig</string>
+    <string name="file_guard_deny">Tiltás</string>
+    <string name="file_guard_stop_command">Parancs leállítása</string>
+    <string name="file_guard_notif_channel">Fájltörlési kérések</string>
+    <string name="file_guard_notif_title">A 2Agent a válaszára vár</string>
+    <string name="file_guard_notif_body_delete">Egy parancs fájlokat szeretne törölni itt: %1$s. Nyissa meg a 2Agentt az engedélyezéshez vagy elutasításhoz.</string>
+    <string name="file_guard_notif_body_replace">Egy parancs fájlokat szeretne lecserélni itt: %1$s. Nyissa meg a 2Agentt az engedélyezéshez vagy elutasításhoz.</string>
+    <string name="file_guard_settings_header">Törlésvédelem</string>
+    <string name="file_guard_settings_footer">New shell processes can read protected folders, but cannot change or delete their contents. File tools ask before replacing a file, not when creating or appending. Reopen the terminal after changes.</string>
+    <string name="file_guard_settings_shared">Megosztott mappa</string>
+    <string name="file_guard_settings_memory">Memória</string>
+    <string name="file_guard_settings_skills">Készségek</string>
+    <string name="file_guard_settings_mcp_servers">MCP-kiszolgálók</string>
+    <string name="file_guard_settings_workspace">Csevegési munkaterületek</string>
+    <string name="file_guard_settings_workspace_desc">Shell access becomes read-only. Use file tools for writes.</string>
+    <string name="file_guard_mount_confirm">Protect against replacement</string>
+    <string name="file_guard_mount_confirm_desc">Shell access is read-only. File tools ask before replacing files in writable folders.</string>
+</resources>
