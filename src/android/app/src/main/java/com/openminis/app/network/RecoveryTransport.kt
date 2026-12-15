@@ -44,7 +44,8 @@ internal class RecoveryTransport(
         val cancel = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
             try { awaitCancellation() } finally {
                 attempt.close()
-                call.cancel()
+                // Successful consumption must not be reported as a host cancellation.
+                if (!attempt.complete) call.cancel()
             }
         }
         val timer = launch(Dispatchers.Default) {
@@ -137,10 +138,12 @@ internal class RecoveryTransport(
             while (true) {
                 val job = currentCoroutineContext()
                 job.ensureActive()
-                val generation = network.state.value.generation
+                val path = network.state.value
+                if (path.online == false) { wait(network, null, 0L); continue }
+                val generation = path.generation
                 ctx.policyGeneration = NetworkRuntime.snapshot.generation
                 val n = ctx.attempt()
-                val attempt = RecoveryAttempt(ctx, { job.isActive && network.state.value.generation == generation }, ctx.policyGeneration)
+                val attempt = RecoveryAttempt(ctx, { job.isActive && network.state.value.let { it.online != false && it.generation == generation } }, ctx.policyGeneration)
                 val call = attempt.newCall(client(), request, rotation)
                 try {
                     exchange(call, attempt, consume)
@@ -163,14 +166,14 @@ internal class RecoveryTransport(
                     if (dns) ctx.record(Stage.DNS_ERROR)
                     if (tcp) ctx.record(Stage.TCP_ERROR)
                     val changed = network.state.value.generation != generation || NetworkRuntime.snapshot.generation != ctx.policyGeneration
-                    val retryable = changed || tcp || (dns && (network.state.value.generation != generation ||
+                    val retryable = (changed && e is IOException) || tcp || (dns && (network.state.value.generation != generation ||
                         generateSequence<Throwable>(e) { it.cause }.take(8).any { it is SocketTimeoutException }))
                     if (!ctx.retry || !ctx.permitted() || !retryable || !ctx.available() || attempt.stall != null) {
                         ctx.record(Stage.UNSENT_STOP)
                         throw ctx.failure(if (ctx.exchanges == 0) RecoveryContext.UNSENT else RecoveryContext.UNKNOWN)
                     }
                     if (tcp) rotation++
-                    val reason = if (e is SocketTimeoutException) "连接超时" else "连接失败"
+                    val reason = when { changed -> "网络已变化"; e is SocketTimeoutException -> "连接超时"; else -> "连接失败" }
                     ctx.status("$reason，正在重连（第 ${n + 1}/3 次）")
                     ctx.record(Stage.BACKOFF)
                     wait(network, generation, RecoveryContext.backoff(n))

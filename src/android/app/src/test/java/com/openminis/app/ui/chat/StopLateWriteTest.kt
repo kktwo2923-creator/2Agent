@@ -245,7 +245,10 @@ class StopLateWriteTest {
         val coord = ProductionSources.read("sandbox/ExecutionCoordinator.kt")
         val stop = coord.substringAfter("fun stopCurrentCommand(sessionId: String? = null) {").substringBefore("\n    }\n")
         assertTrue(stop.contains("com.openminis.app.logging.AppLogger.info("))
-        assertTrue(stop.contains("stopped by user, command killed"))
+        // The prefix now distinguishes the budget branch. Verify both paths and their common suffix.
+        val origin = stop.indexOf("if (stoppedByBudget(sessionId)) \"stopped by the time budget\" else \"stopped by user\"")
+        val suffix = stop.indexOf("\", command killed: freshCommands=\$fresh\"")
+        assertTrue(origin >= 0 && suffix > origin && stop.indexOf("stopFreshShells(sessionId)") in 0 until origin)
         assertFalse(stop.contains("Log.i(TAG, \"[\$sessionId] Shells stopped by user\")"))
     }
 }

@@ -1081,7 +1081,7 @@ class SessionListViewModel(
             reservedDuplicateTitles.add(title)
             val messages = try { chatRepository.loadMessages(id) } catch (e: Exception) { reservedDuplicateTitles.remove(title); throw e }
             val newSession = try {
-                chatRepository.createSession(modelId = session.modelId, title = title)
+                chatRepository.createSession(modelId = session.modelId, title = title, memoryEnabled = session.memoryEnabled != 0)
             } finally {
                 // The new row is in the session list from here on.
                 reservedDuplicateTitles.remove(title)

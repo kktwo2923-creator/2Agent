@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,61 +30,66 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.content.Context
 import com.openminis.app.R
 import com.openminis.app.data.repository.MemoryRepository
 import com.openminis.app.ui.settings.SettingsSection
-import com.openminis.app.ui.settings.SettingsValueRow
-import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
 import com.openminis.app.ui.components.MinisTextButton
+import com.openminis.app.ui.settings.MemoryLoadStatus
+import com.openminis.app.ui.settings.MemorySaveStatus
+import com.openminis.app.ui.settings.SettingsRow
+import com.openminis.app.ui.settings.rememberMemoryDocument
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/**
- * Bottom sheet showing memory state for the current session.
- *
- * Three modes share the [StandardChatSheet] shell:
- *   - List: the default — Section 1 auto-injected + Section 2 op-log
- *   - Detail.AutoFile: read-only / editable view of GLOBAL.md or a daily log
- *   - Detail.Write: per-entry view of a memory_write op-log row, with
- *                   Edit / Save / Revoke
- *   - Detail.Get:   per-entry view of a memory_get op-log row
- *
- * The sheet header swaps its leading slot to a back-arrow when in any detail
- * mode; the trailing close X always dismisses the entire sheet, mirroring iOS
- * `NavigationStack` push behavior inside `SessionMemoryView`.
- */
+/** A projection of the next prompt, not a record of what any previous turn received. */
 @Composable
 fun SessionMemorySheet(
     memoryRepository: MemoryRepository,
+    memoryEnabled: Boolean,
+    toolRecords: List<MemoryToolRecord>,
+    onDismiss: () -> Unit,
+    onRevokeRecord: (MemoryToolRecord) -> MemoryRepository.EntryMutationResult,
+    onSaveRecord: (MemoryToolRecord, String) -> MemoryRepository.EntryMutationResult,
+) {
+    // Remove stale rows, details and pending loads immediately on a session toggle.
+    key(memoryRepository, memoryEnabled) {
+        MemorySheetContent(
+            memoryRepository, memoryEnabled, if (memoryEnabled) toolRecords else emptyList(),
+            onDismiss, onRevokeRecord, onSaveRecord,
+        )
+    }
+}
+
+@Composable
+private fun MemorySheetContent(
+    memoryRepository: MemoryRepository,
+    memoryEnabled: Boolean,
     toolRecords: List<MemoryToolRecord>,
     onDismiss: () -> Unit,
     onRevokeRecord: (MemoryToolRecord) -> MemoryRepository.EntryMutationResult,
     onSaveRecord: (MemoryToolRecord, String) -> MemoryRepository.EntryMutationResult,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var mode by remember { mutableStateOf<MemorySheetMode>(MemorySheetMode.List) }
-    val autoItems = remember(memoryRepository, context) { buildAutoInjectedItems(context, memoryRepository) }
-
-    // Editing state for the active detail screen. Lives at the sheet level so
-    // a single Save button in the header can read the latest buffer without
-    // threading callbacks through the body composable.
     var isEditing by remember(mode) { mutableStateOf(false) }
     var editedContent by remember(mode) { mutableStateOf("") }
     var savedToastVisible by remember { mutableStateOf(false) }
-
-    // Per-mode dialog state for revoke flow.
     var showRevokeConfirm by remember { mutableStateOf(false) }
     var mutationResult by remember { mutableStateOf<MemoryRepository.EntryMutationResult?>(null) }
+    var mutating by remember { mutableStateOf(false) }
 
-    // Auto-dismiss the "Saved" pill after 1.5s (matches iOS).
     LaunchedEffect(savedToastVisible) {
         if (savedToastVisible) {
             delay(1500)
@@ -93,38 +97,37 @@ fun SessionMemorySheet(
         }
     }
 
-    // Reset editing buffer when entering a new detail view.
-    LaunchedEffect(mode, isEditing) {
-        if (isEditing) {
-            editedContent = when (val m = mode) {
-                is MemorySheetMode.AutoFile -> m.content
-                is MemorySheetMode.Write -> m.record.writtenContent ?: ""
-                else -> ""
-            }
-        }
-    }
-
     val title = when (val m = mode) {
         MemorySheetMode.List -> stringResource(R.string.session_memory_title)
-        is MemorySheetMode.AutoFile -> m.name
+        is MemorySheetMode.AutoFile -> m.fileName
         is MemorySheetMode.Write -> m.record.title
         is MemorySheetMode.Get -> m.record.title
+    }
+    // Load only a selected file, never the truncated bytes in the prompt projection.
+    val selected = mode as? MemorySheetMode.AutoFile
+    val document = if (selected != null) rememberMemoryDocument(memoryRepository, selected.fileName) else null
+    val busy = mutating || document?.saving == true
+    fun goBack(): Boolean {
+        if (busy) return true
+        if (mode == MemorySheetMode.List) return false
+        savedToastVisible = false
+        if (isEditing) {
+            document?.cancelEdit()
+            isEditing = false
+        } else {
+            mode = MemorySheetMode.List
+        }
+        return true
     }
 
     StandardChatSheet(
         title = title,
         onDismiss = onDismiss,
         grouped = true,
+        onBack = { goBack() },
         leadingAction = if (mode != MemorySheetMode.List) {
             {
-                IconButton(onClick = {
-                    if (isEditing) {
-                        // Cancel edit, stay on detail.
-                        isEditing = false
-                    } else {
-                        mode = MemorySheetMode.List
-                    }
-                }) {
+                IconButton(onClick = { goBack() }, enabled = !busy) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.memory_action_back),
@@ -136,50 +139,46 @@ fun SessionMemorySheet(
         when (val m = mode) {
             MemorySheetMode.List -> ListBody(
                 memoryRepository = memoryRepository,
-                autoItems = autoItems,
+                memoryEnabled = memoryEnabled,
                 toolRecords = toolRecords,
-                onAutoItemClick = { item ->
-                    mode = MemorySheetMode.AutoFile(
-                        name = item.fileName,
-                        content = item.content,
-                        editable = true,
-                    )
-                },
-                onWriteClick = { rec -> mode = MemorySheetMode.Write(rec) },
-                onGetClick = { rec -> mode = MemorySheetMode.Get(rec) },
+                onAutoItemClick = { mode = MemorySheetMode.AutoFile(it.fileName) },
+                onWriteClick = { mode = MemorySheetMode.Write(it) },
+                onGetClick = { mode = MemorySheetMode.Get(it) },
             )
 
-            is MemorySheetMode.AutoFile -> Column(modifier = Modifier.fillMaxSize()) {
-                DetailToolbar(
-                    showEdit = m.editable && !isEditing,
-                    showSave = m.editable && isEditing,
-                    showRevoke = false,
-                    onEdit = { isEditing = true; editedContent = m.content },
-                    onSave = {
-                        try {
-                            memoryRepository.saveFile(m.name, editedContent)
-                            // SOUL.md drives [SoulStore.cachedMetadata] which
-                            // backs the chat-bubble header name. The raw
-                            // saveFile() path here bypasses SoulStore.save(),
-                            // so refresh the cache manually to keep readers
-                            // in sync after an in-sheet edit.
-                            if (m.name == "SOUL.md") {
-                                com.openminis.app.agent.SoulStore.refreshCache(context)
+            is MemorySheetMode.AutoFile -> {
+                if (document == null) return@StandardChatSheet
+                val original = document.original
+                if (original == null) {
+                    MemoryLoadStatus(document.readFailed) {
+                        scope.launch { document.load(memoryRepository, m.fileName) }
+                    }
+                } else Column(modifier = Modifier.fillMaxSize()) {
+                    DetailToolbar(
+                        showEdit = !isEditing,
+                        showSave = isEditing,
+                        showRevoke = false,
+                        enabled = !busy,
+                        onEdit = { savedToastVisible = false; isEditing = true },
+                        onSave = {
+                            scope.launch {
+                                if (document.save(context, memoryRepository, m.fileName)) {
+                                    isEditing = false
+                                    savedToastVisible = true
+                                }
                             }
-                            mode = MemorySheetMode.AutoFile(m.name, editedContent, m.editable)
-                            isEditing = false
-                            savedToastVisible = true
-                        } catch (_: Exception) { /* fall through; UI toast omitted on failure */ }
-                    },
-                    onRevoke = {},
-                )
-                MemoryFileViewerBody(
-                    initialContent = m.content,
-                    isEditing = isEditing,
-                    editedContent = editedContent,
-                    onEditedContentChange = { editedContent = it },
-                    showSavedToast = savedToastVisible,
-                )
+                        },
+                        onRevoke = {},
+                    )
+                    MemorySaveStatus(document)
+                    MemoryFileViewerBody(
+                        initialContent = if (original.isEmpty()) stringResource(R.string.memory_file_empty) else original,
+                        isEditing = isEditing,
+                        editedContent = document.draft,
+                        onEditedContentChange = { document.draft = it },
+                        showSavedToast = savedToastVisible,
+                    )
+                }
             }
 
             is MemorySheetMode.Write -> Column(modifier = Modifier.fillMaxSize()) {
@@ -188,22 +187,28 @@ fun SessionMemorySheet(
                     showEdit = canEditOrRevoke && !isEditing,
                     showSave = canEditOrRevoke && isEditing,
                     showRevoke = canEditOrRevoke && !isEditing,
+                    enabled = !busy,
                     onEdit = {
+                        savedToastVisible = false
                         isEditing = true
-                        editedContent = m.record.writtenContent ?: ""
+                        editedContent = m.record.writtenContent.orEmpty()
                     },
                     onSave = {
-                        val result = onSaveRecord(m.record, editedContent)
-                        if (result is MemoryRepository.EntryMutationResult.Success) {
-                            // Update the displayed record in-place so a follow-up
-                            // revoke targets the new body.
-                            mode = MemorySheetMode.Write(
-                                m.record.copy(writtenContent = editedContent)
-                            )
-                            isEditing = false
-                            savedToastVisible = true
-                        } else {
-                            mutationResult = result
+                        if (!mutating) {
+                            mutating = true
+                            val submitted = editedContent
+                            scope.launch {
+                                try {
+                                    val result = withContext(Dispatchers.IO) { onSaveRecord(m.record, submitted) }
+                                    if (result is MemoryRepository.EntryMutationResult.Success) {
+                                        mode = MemorySheetMode.Write(m.record.copy(writtenContent = submitted))
+                                        isEditing = false
+                                        savedToastVisible = true
+                                    } else mutationResult = result
+                                } finally {
+                                    mutating = false
+                                }
+                            }
                         }
                     },
                     onRevoke = { showRevokeConfirm = true },
@@ -212,7 +217,7 @@ fun SessionMemorySheet(
                     record = m.record,
                     isEditing = isEditing,
                     editedContent = editedContent,
-                    onEditedContentChange = { editedContent = it },
+                    onEditedContentChange = { if (!mutating) editedContent = it },
                     showSavedToast = savedToastVisible,
                 )
             }
@@ -221,77 +226,49 @@ fun SessionMemorySheet(
         }
     }
 
-    if (showRevokeConfirm && mode is MemorySheetMode.Write) {
-        val writeMode = mode as MemorySheetMode.Write
+    val writeMode = mode as? MemorySheetMode.Write
+    if (showRevokeConfirm && writeMode != null) {
         RevokeConfirmDialog(
             onConfirm = {
                 showRevokeConfirm = false
-                val result = onRevokeRecord(writeMode.record)
-                mutationResult = result
-                // On success the row is removed from toolRecords by the
-                // ViewModel; pop back to list so the user sees the list
-                // re-render without the row.
-                if (result is MemoryRepository.EntryMutationResult.Success) {
-                    mode = MemorySheetMode.List
+                mutating = true
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) { onRevokeRecord(writeMode.record) }
+                        mutationResult = result
+                        if (result is MemoryRepository.EntryMutationResult.Success) mode = MemorySheetMode.List
+                    } finally {
+                        mutating = false
+                    }
                 }
             },
             onDismiss = { showRevokeConfirm = false },
         )
     }
-
-    val resultSnapshot = mutationResult
-    if (resultSnapshot != null) {
-        MutationResultDialog(
-            result = resultSnapshot,
-            onDismiss = { mutationResult = null },
-        )
+    mutationResult?.let { result ->
+        MutationResultDialog(result = result, onDismiss = { mutationResult = null })
     }
 }
 
-/**
- * Compact toolbar rendered inside the body (above the main content) for
- * detail screens. Sits inside the body slot so it doesn't compete with the
- * sheet's standard header — keeps the header visually identical across all
- * modes (back-arrow / title / close X).
- */
-@Composable
-private fun DetailToolbar(
-    showEdit: Boolean,
-    showSave: Boolean,
-    showRevoke: Boolean,
-    onEdit: () -> Unit,
-    onSave: () -> Unit,
-    onRevoke: () -> Unit,
-) {
-    if (!showEdit && !showSave && !showRevoke) return
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (showEdit) {
-            IconButton(onClick = onEdit) {
-                Icon(
-                    Icons.Default.Edit,
-                    contentDescription = stringResource(R.string.memory_action_edit),
-                )
-            }
-        }
-        if (showSave) {
-            MinisTextButton(onClick = onSave) {
-                Text(stringResource(R.string.memory_action_save))
-            }
-        }
-        if (showRevoke) {
-            IconButton(onClick = onRevoke) {
-                Icon(
-                    Icons.AutoMirrored.Filled.Undo,
-                    contentDescription = stringResource(R.string.memory_action_revoke),
-                    tint = MaterialTheme.colorScheme.error,
-                )
-            }
+/** Metadata only. The repository owns date selection, ordering and prompt limits. */
+internal data class AutoItem(
+    val fileName: String,
+    val source: MemoryRepository.PromptSource? = null,
+)
+
+internal fun memorySourceRows(
+    memoryEnabled: Boolean,
+    promptSources: () -> List<MemoryRepository.PromptSource>,
+): List<AutoItem> = buildList {
+    // SOUL is independent of memory; its editor uses readFile, never raw profile fields.
+    add(AutoItem("SOUL.md"))
+    if (!memoryEnabled) return@buildList
+    val sources = promptSources()
+    // Even a missing GLOBAL can be opened to create it; it is not an injection.
+    add(AutoItem("GLOBAL.md", sources.firstOrNull { it.fileName == "GLOBAL.md" }))
+    for (source in sources) {
+        if (source.fileName != "GLOBAL.md" && source.fileName != "SOUL.md") {
+            add(AutoItem(source.fileName, source))
         }
     }
 }
@@ -299,25 +276,52 @@ private fun DetailToolbar(
 @Composable
 private fun ListBody(
     memoryRepository: MemoryRepository,
-    autoItems: List<AutoItem>,
+    memoryEnabled: Boolean,
     toolRecords: List<MemoryToolRecord>,
     onAutoItemClick: (AutoItem) -> Unit,
     onWriteClick: (MemoryToolRecord) -> Unit,
     onGetClick: (MemoryToolRecord) -> Unit,
 ) {
+    // This effect re-enters on every return from a detail, including edits and revocations.
+    var rows by remember { mutableStateOf<List<AutoItem>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var retry by remember { mutableStateOf(0) }
+    LaunchedEffect(memoryRepository, memoryEnabled, toolRecords, retry) {
+        failed = false
+        try {
+            rows = withContext(Dispatchers.IO) {
+                memorySourceRows(memoryEnabled) { memoryRepository.promptSources() }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        // ── Section 1: Auto-injected ──
         item {
             SettingsSection(
-                header = stringResource(R.string.memory_section_auto_injected),
-                footer = stringResource(R.string.memory_section_auto_injected_footer),
+                header = stringResource(R.string.memory_sources_title),
+                footer = stringResource(if (memoryEnabled) R.string.memory_sources_help else R.string.memory_sources_off),
             ) {
-                autoItems.forEachIndexed { index, item ->
-                    SettingsValueRow(
-                        title = item.name,
-                        value = item.detail,
+                val items = rows
+                if (failed || items == null) {
+                    MemoryLoadStatus(failed) { retry++ }
+                } else items.forEachIndexed { index, item ->
+                    val source = item.source
+                    val detail = when {
+                        item.fileName == "SOUL.md" -> stringResource(R.string.memory_soul_separate)
+                        source == null -> stringResource(R.string.memory_global_empty)
+                        source.shortened -> stringResource(
+                            R.string.memory_source_partial, source.shownBytes, source.sourceBytes,
+                        )
+                        else -> stringResource(R.string.memory_source_full, source.shownBytes)
+                    }
+                    SettingsRow(
+                        title = item.fileName,
+                        subtitle = detail,
                         onClick = { onAutoItemClick(item) },
-                        showDivider = index < autoItems.size - 1,
+                        showDivider = index < items.lastIndex,
                     )
                 }
             }
@@ -345,12 +349,59 @@ private fun ListBody(
 
         item { Spacer(modifier = Modifier.height(24.dp)) }
     }
-
-    @Suppress("UNUSED_EXPRESSION") memoryRepository
 }
 
 /**
- * Row for a single memory tool call. Distinct from [SettingsValueRow] because
+ * Compact toolbar rendered inside the body (above the main content) for
+ * detail screens. Sits inside the body slot so it doesn't compete with the
+ * sheet's standard header — keeps the header visually identical across all
+ * modes (back-arrow / title / close X).
+ */
+@Composable
+private fun DetailToolbar(
+    showEdit: Boolean,
+    showSave: Boolean,
+    showRevoke: Boolean,
+    enabled: Boolean,
+    onEdit: () -> Unit,
+    onSave: () -> Unit,
+    onRevoke: () -> Unit,
+) {
+    if (!showEdit && !showSave && !showRevoke) return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showEdit) {
+            IconButton(onClick = onEdit, enabled = enabled) {
+                Icon(
+                    Icons.Default.Edit,
+                    contentDescription = stringResource(R.string.memory_action_edit),
+                )
+            }
+        }
+        if (showSave) {
+            MinisTextButton(onClick = onSave, enabled = enabled) {
+                Text(stringResource(R.string.memory_action_save))
+            }
+        }
+        if (showRevoke) {
+            IconButton(onClick = onRevoke, enabled = enabled) {
+                Icon(
+                    Icons.AutoMirrored.Filled.Undo,
+                    contentDescription = stringResource(R.string.memory_action_revoke),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Row for a single memory tool call. Distinct from [SettingsRow] because
  * the body needs three lines: title, op-type pill, and a monospace preview of
  * the keywords / content the tool wrote or read.
  */
@@ -438,85 +489,7 @@ data class MemoryToolRecord(
  */
 private sealed class MemorySheetMode {
     data object List : MemorySheetMode()
-    data class AutoFile(val name: String, val content: String, val editable: Boolean) : MemorySheetMode()
+    data class AutoFile(val fileName: String) : MemorySheetMode()
     data class Write(val record: MemoryToolRecord) : MemorySheetMode()
     data class Get(val record: MemoryToolRecord) : MemorySheetMode()
-}
-
-internal data class AutoItem(
-    val name: String,
-    val detail: String,
-    /** On-disk filename (e.g. "GLOBAL.md" or "2026-04-26.md") used to load full content. */
-    val fileName: String,
-    /** Cached full content, snapshot at sheet open — keeps tap responsiveness fast. */
-    val content: String,
-)
-
-private fun buildAutoInjectedItems(context: Context, memoryRepository: MemoryRepository): List<AutoItem> {
-    val items = mutableListOf<AutoItem>()
-
-    // SOUL.md — persona / identity. Lives in the same memory dir as
-    // GLOBAL.md and is auto-injected into the system prompt by
-    // SystemPromptBuilder.identitySection(). Surfaced here so the user
-    // can see + edit the same file the model sees, mirroring GLOBAL.md.
-    val soulContent = memoryRepository.readFile("SOUL.md")
-    if (soulContent.isNotBlank()) {
-        val lineCount = soulContent.lines().size
-        items.add(AutoItem(
-            name = "SOUL.md",
-            detail = "$lineCount lines (full)",
-            fileName = "SOUL.md",
-            content = soulContent,
-        ))
-    } else {
-        items.add(AutoItem(
-            name = "SOUL.md",
-            detail = context.getString(R.string.memory_file_empty),
-            fileName = "SOUL.md",
-            content = "",
-        ))
-    }
-
-    // GLOBAL.md
-    val globalContent = memoryRepository.loadGlobalMd()
-    if (globalContent.isNotBlank()) {
-        val lineCount = globalContent.lines().size
-        items.add(AutoItem(
-            name = "GLOBAL.md",
-            detail = "$lineCount lines (full)",
-            fileName = "GLOBAL.md",
-            content = globalContent,
-        ))
-    } else {
-        items.add(AutoItem(
-            name = "GLOBAL.md",
-            detail = context.getString(R.string.memory_file_empty),
-            fileName = "GLOBAL.md",
-            content = "",
-        ))
-    }
-
-    // Today + yesterday
-    val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    val today = dateFmt.format(Date())
-    val yesterday = dateFmt.format(Date(Date().time - 86400_000L))
-
-    for (dateStr in listOf(today, yesterday)) {
-        val fileName = "$dateStr.md"
-        val label = if (dateStr == today) context.getString(R.string.time_today) else context.getString(R.string.time_yesterday)
-        val content = memoryRepository.readFile(fileName)
-        if (content.isNotBlank()) {
-            val lineCount = content.lines().size
-            val injected = minOf(lineCount, 200)
-            val detail = if (lineCount > 200) "$injected/$lineCount lines injected" else "$lineCount lines (full)"
-            items.add(AutoItem(
-                name = "$label — $fileName",
-                detail = detail,
-                fileName = fileName,
-                content = content,
-            ))
-        }
-    }
-
-    return items
 }

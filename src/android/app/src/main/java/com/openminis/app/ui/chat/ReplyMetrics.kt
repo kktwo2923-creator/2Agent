@@ -18,9 +18,9 @@ internal object ReplyMetrics {
 
     fun progress(chunk: LLMStreamChunk): Boolean = when (chunk) {
         LLMStreamChunk.Started, is LLMStreamChunk.Finished, is LLMStreamChunk.Usage -> false
-        is LLMStreamChunk.Text -> chunk.text.isNotEmpty()
-        is LLMStreamChunk.ThinkingDelta -> chunk.text.isNotEmpty()
-        is LLMStreamChunk.ReasoningContent -> chunk.content.isNotEmpty()
+        is LLMStreamChunk.Text -> !AssistantTextVisibility.rendersNothing(chunk.text)
+        is LLMStreamChunk.ThinkingDelta -> chunk.text.isNotBlank()
+        is LLMStreamChunk.ReasoningContent -> false
         else -> true
     }
 }

@@ -962,6 +962,7 @@ fun ChatScreen(
     androidx.compose.runtime.LaunchedEffect(viewModel) {
         viewModel.inputText.collect { latest ->
             if (latest != viewModel.inputText.value || inputFieldValue.text == latest) return@collect
+            viewModel.dismissMentionMenu()
             val inputText = latest
             // [T-android-slash-menu-align-ios-prepend] Honor a one-shot caret
             // override from the slash flow (prepend "/ " → caret 1; insert
@@ -6926,6 +6927,7 @@ fun ChatScreen(
                                                     selection =
                                                         androidx.compose.ui.text.TextRange(at),
                                                 )
+                                            viewModel.dismissMentionMenu()
                                             viewModel.setInputText(stripped)
                                         }
                                         viewModel.removePastedText(pasted.id)
@@ -8347,7 +8349,9 @@ fun ChatScreen(
                     // state for the queued case).
                     isEnqueue = isStreaming,
                 )
-            } // end swipe-to-send Box wrapping the composer Column
+                // Below the *outer* gesture Box, still part of the measured composer inset.
+                ComposerTokenBar(viewModel, hidden = chatSearch.isActive) { showTokenUsageSheet = true }
+            } // end composer column
 
             // [FEAT-261116-08] The chat picker, the Append / Replace / Cancel
             // question and the "Moved to ..." bar with Undo. The share
@@ -8537,6 +8541,7 @@ fun ChatScreen(
     if (showMemorySheet && memoryRepository != null) {
         SessionMemorySheet(
             memoryRepository = memoryRepository,
+            memoryEnabled = viewModel.memoryEnabled.collectAsState().value,
             toolRecords = memoryToolRecords,
             onDismiss = { viewModel.dismissMemorySheet() },
             onRevokeRecord = { record -> viewModel.revokeMemoryRecord(record) },

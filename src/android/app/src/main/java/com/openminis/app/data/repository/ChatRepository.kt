@@ -88,6 +88,7 @@ class ChatRepository(internal val dao: ChatDao) {
 
     /** All persisted token_usage JSON strings for a session (one per LLM call). */
     suspend fun sessionTokenUsages(sessionId: String): List<String> = dao.tokenUsages(sessionId)
+    internal suspend fun meterRows(sid: String): List<String> = dao.composerUsageRows(sid)
 
     /**
      * [T-android-session-paused-badge-hardkill] Session ids whose agent loop was

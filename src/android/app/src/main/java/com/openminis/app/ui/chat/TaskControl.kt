@@ -11,11 +11,14 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.util.UUID
 
-internal data class RecoveryOptions(val observe: Boolean, val retry: Boolean, val checkpoint: Boolean) {
+internal data class RecoveryOptions(val observe: Boolean, val retry: Boolean, val checkpoint: Boolean, val retryRateLimit: Boolean = false) {
     companion object {
         fun read(context: android.content.Context): RecoveryOptions {
             val p = context.getSharedPreferences("model_recovery_v1",0)
-            return RecoveryOptions(p.getBoolean("observe",false),p.getBoolean("retry",false),p.getBoolean("checkpoint",false))
+            // Absent setting: protect interactive OpenAI streams in every core. Never change
+            // an explicit opt-out, or grant an implicit 429 replay along with a dial retry.
+            return RecoveryOptions(p.getBoolean("observe",false), p.getBoolean("retry",true),
+                p.getBoolean("checkpoint",false), p.getBoolean("retry",false))
         }
     }
 }
@@ -34,7 +37,7 @@ internal data class InterruptedCall(
         phase == "rate" -> "服务正在限流，请稍后重试。"
         phase == "rejected" -> "服务拒绝当前参数，请检查输入和上下文。"
         phase == "security" -> "安全连接失败，请先核对证书与网络设置。"
-        chars > 0 -> "输出中断，已保留现有内容。继续生成也是新请求。"
+        chars > 0 -> "输出中断，已保留本页正文。继续生成会发起新请求。"
         else -> "请求可能已送达，重发可能产生额外用量。"
     }
     fun json() = JSONObject().put("turn",turn).put("call",call).put("phase",phase).put("chars",chars)
@@ -247,6 +250,9 @@ internal class TaskControl(
         val base = current ?: InterruptedCall(turnId,serial,phase)
         var next = base.copy(phase=phase,chars=text.length)
         var textOk = true
+        // A mid-stream failure is the last opportunity to save this already-visible text.
+        // No periodic checkpoint or early tool writes for users who left those off.
+        if (!storing && text.isNotBlank() && real(session()) && phase == "partial") storing = true
         if (storing && text.isNotBlank()) try {
             val row = repo.saveRecoveryText(session(),base.row.ifBlank { null },text)
             next = next.copy(row=row)

@@ -784,6 +784,34 @@ class ChatViewModel(
 
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
+    private val meterVersion = MutableStateFlow(0L)
+    private fun refreshComposerMeter() { meterVersion.update { it + 1 } }
+
+    // No history scan on a key stroke or text delta. Observe only while the footer is mounted.
+    internal val composerCounts: StateFlow<MeterCounts> by lazy {
+        combine(messages.map { MeterCounts.from(it) }.distinctUntilChanged(), streamingById) { base, overlay ->
+            MeterCounts(base.rounds, base.withOverlay(overlay), emptyMap())
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(3_000), MeterCounts(0,0,emptyMap()))
+    }
+
+    internal val meterWindow: StateFlow<Int?> by lazy {
+        combine(activeEntryId, selectedGroupId, providerRepository.config, modelName) { _, _, _, _ ->
+            currentModelContextWindow
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(3_000), currentModelContextWindow)
+    }
+
+    internal val composerMeterUsage: StateFlow<MeterUsage> by lazy {
+        combine(meterVersion, sessionLoadedState, isStreaming) { epoch, loaded, running ->
+            Triple(epoch, if (loaded && _messages.value.isNotEmpty()) currentSessionId else "", running)
+        }.distinctUntilChanged().map { (_, sid, _) ->
+            if (sid.isBlank() || sid.startsWith("__new__")) MeterUsage() else try {
+                MeterUsage.parse(chatRepository.meterRows(sid))
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { MeterUsage() }
+        }.flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(3_000), MeterUsage())
+    }
 
     // ── Long-session window cap ────────────────────────────────────────
     //
@@ -4213,6 +4241,7 @@ class ChatViewModel(
         val streamOutput: Long = 0L,
         val recentCachePercent: Double? = null,
         val recentSpeed: Double? = null,
+        val cacheBasis: Long? = null,
     ) {
         /**
          * Average output tokens per second, or null when nothing measurable
@@ -4227,23 +4256,13 @@ class ChatViewModel(
                 null
             }
 
-        /**
-         * [T-android-token-usage-cache-hit-rate] Share of this session's input
-         * that was served from cache, as a percentage. Denominator matches the
-         * sheet's "Input (incl. cache)" row exactly.
-         *
-         * Null when there is nothing to report, so the row is hidden instead
-         * of showing 0.0% on a provider that does no caching — iOS applies the
-         * same `totalInput > 0 && cacheRead > 0` condition.
-         */
+        // Only include rows capable of reporting cache usage, as in the footer.
+        // Keep the pre-59 constructor behavior for callers supplying totals only.
         val cacheHitRate: Double?
             get() {
-                val totalInput = input + cacheRead + cacheWrite
-                return if (totalInput > 0 && cacheRead > 0) {
-                    cacheRead.toDouble() / totalInput.toDouble() * 100.0
-                } else {
-                    null
-                }
+                val total = cacheBasis ?: (input + cacheRead + cacheWrite)
+                if (total <= 0 || cacheBasis == null && cacheRead <= 0) return null
+                return cacheRead * 100.0 / total
             }
     }
 
@@ -4272,7 +4291,7 @@ class ChatViewModel(
     suspend fun loadSessionTokenStats(): SessionTokenStats = withContext(Dispatchers.Default) {
         val sid = realSessionId.ifEmpty { sessionId }
         if (sid.isEmpty()) return@withContext SessionTokenStats(0, 0, 0, 0, 0, 0)
-        val usages = chatRepository.sessionTokenUsages(sid)
+        val usages = chatRepository.meterRows(sid)
         var input = 0L
         var output = 0L
         var cacheRead = 0L
@@ -4282,7 +4301,11 @@ class ChatViewModel(
         var streamOutput = 0L
         var lastCache: Double? = null
         var lastSpeed: Double? = null
+        var cacheBasis = 0L
         for (json in usages) {
+            lastCache = null
+            lastSpeed = null
+            if (json.isBlank()) continue
             try {
                 val obj = org.json.JSONObject(json)
                 val row = com.openminis.app.usage.StoredUsageJson.fromObject(obj)
@@ -4291,9 +4314,12 @@ class ChatViewModel(
                 output += turnOutput
                 cacheRead += row.cacheRead
                 cacheWrite += row.cacheWrite
+                if (row.cacheReported == true || row.cacheRead > 0 || row.cacheWrite > 0) {
+                    cacheBasis += row.input + row.cacheRead + row.cacheWrite
+                }
                 if (!row.copied) {
                     lastCache = ReplyMetrics.cachePercent(row)
-                    lastSpeed = ReplyMetrics.speed(row, obj.optLong("streamMs", 0L))
+                    lastSpeed = ReplyMetrics.speed(row, com.openminis.app.usage.UsageNumbers.stored(obj,"attemptMs","streamMs"))
                 }
                 val ctx = obj.optInt("latestContextTokens", 0)
                 if (ctx > 0) context = ctx
@@ -4317,7 +4343,7 @@ class ChatViewModel(
             toolCalls += msg.toolBlocks.count { it.kind != "text" && it.kind != "info" }
         }
         val loops = maxOf(toolCalls, assistantCount)
-        SessionTokenStats(input, output, cacheRead, cacheWrite, context, loops, streamMs, streamOutput, lastCache, lastSpeed)
+        SessionTokenStats(input, output, cacheRead, cacheWrite, context, loops, streamMs, streamOutput, lastCache, lastSpeed, cacheBasis)
     }
 
     // [T-android-split-chat] toggleMemorySheet / dismissMemorySheet moved to ChatViewModelUiStateExt.kt.
@@ -7689,6 +7715,7 @@ class ChatViewModel(
                 // missing-session path) and on exception, so the init-time
                 // config.collect can never deadlock waiting for us.
                 sessionLoaded.value = true
+                refreshComposerMeter()
                 _headerReady.value = true
                 // [T-HANG-DIAG] total time spent in loadSession from ENTER to
                 // either successful completion or early return. tHangDiagStart
@@ -8754,6 +8781,8 @@ class ChatViewModel(
         _streamingById.value = emptyMap()
         // Memory state — match iOS clearChat() field list one-for-one.
         _messages.value = emptyList()
+        _lastTurnContextTokens.value = 0
+        refreshComposerMeter()
         agentHistory.clear()
         _error.value = null
         _cachedLatestMarker = null
@@ -9470,6 +9499,7 @@ class ChatViewModel(
                     )
                     runAgentLoop(
                         provider = launchedProvider,
+                        manual = true,
                         systemPrompt = systemPrompt,
                         fallbackProviders = fallbackProviders,
                         fallbackStrategy = activeFallbackStrategy,
@@ -10189,6 +10219,7 @@ class ChatViewModel(
             try {
                 runAgentLoop(
                     provider = provider,
+                    manual = queued.all { it.origin == QueuedPromptOrigin.USER && it.prefill.isEmpty() },
                     systemPrompt = systemPrompt,
                     fallbackProviders = fallbackProviders,
                     fallbackStrategy = fallbackStrategy,
@@ -10520,7 +10551,9 @@ class ChatViewModel(
         // [PERF-261122-01] Armed here, with the claim, not in the launched
         // setup: a Stop during the deferred context check below must still be
         // seen by this send (it used to be reset after that point).
+        val sendIngestStopped = java.util.concurrent.atomic.AtomicBoolean()
         sendIngestStopped.set(false)
+        this.sendIngestStopped = sendIngestStopped
 
         // [T-android-thinking-indicator-linger] Invariant sweep: a fresh send
         // only reaches here when no turn is streaming (the _isStreaming guard
@@ -10551,6 +10584,12 @@ class ChatViewModel(
         val editingId = if (headless) null else _editingMessageId.value
         if (editingId != null) _editingMessageId.value = null
 
+        // Foreground tap only. No synthetic active session (in particular not the draft id).
+        val sendFence = runFence.get()
+        val preparation = if (!headless && !isHelper) SessionActivityTracker.beginSendPreparation(onStop = {
+            if (runFence.get() == sendFence && _isStreaming.value && this.sendIngestStopped === sendIngestStopped) cancelStream()
+        }) else null
+        sendPreparation = preparation
         viewModelScope.launch {
             var streamLaunched = false
             try {
@@ -10567,6 +10606,13 @@ class ChatViewModel(
             if (!sessionLoaded.value && !com.openminis.app.crash.CrashFrequencyDetector.isSafeMode()) {
                 AppLogger.info(TAG_STREAM, "send waiting for session load (sid=${this@ChatViewModel.activeSessionId})")
                 sessionLoaded.first { it }
+            }
+            if (sendFence != runFence.get()) {
+                if (!headless && this@ChatViewModel.sendIngestStopped === sendIngestStopped) {
+                    _canResume.value = false
+                    restoreDraftAfterStoppedSend(text, currentAttachments)
+                }
+                return@launch
             }
             if (deferContextCheck) {
                 // [PERF-261122-01] After the frame that shows the send taken.
@@ -10759,6 +10805,10 @@ class ChatViewModel(
                 else "$prefix\n\n${baseSystemPrompt ?: ""}"
             } else baseSystemPrompt
 
+            // Stop may have landed during storage, OAuth or prompt construction, before
+            // streamJob existed. A later send must never revive this setup.
+            if (sendFence != runFence.get() || sendIngestStopped.get()) return@launch
+            coroutineContext.ensureActive()
             // Start agent loop with fallback. _isStreaming was set synchronously at top.
             streamLaunched = true
             // [T-new-limits] A sub agent child never takes a session slot;
@@ -10797,6 +10847,10 @@ class ChatViewModel(
                         // rather than the assistant, so it needs this session's title.
                         sessionTitle = overlaySessionTitle(),
                     )
+                        // Acceptance is not promotion. On a refused or still-pending start,
+                        // retain only the bounded upload window, never beyond job completion.
+                        if (com.openminis.app.service.AgentForegroundService.isLivePromoted) preparation?.close()
+                        coroutineContext.ensureActive()
 
                         // Resolve the active group's fallback strategy
                         val activeFallbackStrategy = run {
@@ -10869,12 +10923,12 @@ class ChatViewModel(
                 AppLogger.info(TAG_STREAM, "send streamJob EXIT")
             }
             } finally {
-                if (!streamLaunched) {
+                if (!streamLaunched && sendFence == runFence.get()) {
                     AppLogger.info(TAG_STREAM, "send _isStreaming=false (setup aborted)")
                     _isStreaming.value = false
                 }
             }
-        }
+        }.invokeOnCompletion { preparation?.close() }
         return SubmitOutcome.Sent
     }
 
@@ -11001,6 +11055,7 @@ class ChatViewModel(
                 viewModelScope.launch(Dispatchers.IO) {
                     try {
                         val write = chatRepository.persistTurnError(sid, safeError)
+                        refreshComposerMeter()
                         AppLogger.info(TAG, "[ErrorPersist] sid=${sid.take(8)} $write")
                     } catch (e: Exception) { Log.w(TAG, "persist error_info failed: ${e.message}") }
                 }
@@ -11970,7 +12025,7 @@ class ChatViewModel(
             if (!isHelper) taskControl.load()
             val allowed = (interactive || manual) && !isHelper
             val guard = allowed && provider is com.openminis.app.provider.openai.OpenAIProvider &&
-                !com.openminis.app.provider.openai.OpenAIProvider.isCodexImageModelId(provider.model.id)
+                provider.supportsRecoveryStream && !com.openminis.app.provider.openai.OpenAIProvider.isCodexImageModelId(provider.model.id)
             taskControl.begin(turnGen,interactive && !isHelper,guard && (options.checkpoint || taskControl.goal.value?.status == "active"))
             var returned = false
             val core = selectedCore.value
@@ -12010,7 +12065,7 @@ class ChatViewModel(
         turnStartBlockIndex: Int, toolCalls: List<Triple<String,String,JSONObject>>,
         toolInputMap: Map<String,String>, toolInputChunkRings: MutableMap<String, MutableList<String>>,
         assistantParts: List<AgentContentPart>, lastUsage: LLMUsage?, turnReasoningContent: String?,
-        turnStreamMs: Long, savedTextRow: String?, turnFinishReason: String?,
+        turnStreamMs: Long, savedTextRow: String?, turnFinishReason: String?, lastAttemptMs: Long,
     ) {
         AppLogger.info(TAG_STREAM, "runAgentLoop turn=$turn dispatching ${toolCalls.size} tool call(s), continuing")
 
@@ -12072,7 +12127,7 @@ class ChatViewModel(
         val earlyRow = if (guardedBatch) {
             val earlyMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
             check(buildAssistantPartsJson(assistantParts,earlyMeta).length <= ChatRepository.MAX_MESSAGE_PARTS_JSON_LENGTH) { "工具参数过大，无法安全保存。" }
-            persistAssistantTurn(assistantParts,lastUsage,turnReasoningContent,earlyMeta,assistantId,turnStreamMs,savedTextRow)
+            persistAssistantTurn(assistantParts,lastUsage,turnReasoningContent,earlyMeta,assistantId,turnStreamMs,savedTextRow,lastAttemptMs)
                 .also { row -> taskControl.prepareTools(turnGen,toolCalls.map { it.first },row) }
         } else null
         val slots = kotlinx.coroutines.sync.Semaphore(MAX_CONCURRENT_TOOLS)
@@ -12581,7 +12636,7 @@ class ChatViewModel(
         // assistant entry — compact-marker boundary resolution depends on it.
         val turnParts = buildTurnParts(allToolBlocks, turnStartBlockIndex, toolInputMap)
         val blockMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
-        val assistantDbId = earlyRow ?: persistAssistantTurn(turnParts, lastUsage, turnReasoningContent, blockMeta, uiAssistantId = assistantId, streamMs = turnStreamMs, recoveryRow = savedTextRow)
+        val assistantDbId = earlyRow ?: persistAssistantTurn(turnParts, lastUsage, turnReasoningContent, blockMeta, uiAssistantId = assistantId, streamMs = turnStreamMs, recoveryRow = savedTextRow, attemptMs = lastAttemptMs)
         if (earlyRow != null) {
             val finalParts = buildAssistantPartsJson(turnParts,blockMeta)
             check(finalParts.length <= ChatRepository.MAX_MESSAGE_PARTS_JSON_LENGTH)
@@ -12635,6 +12690,7 @@ class ChatViewModel(
             else -> "uncertain"
         }
         val interruption = taskControl.failed(turnGen,phase,partial)
+        refreshComposerMeter()
         if (!liveTurn.isLive(turnGen)) throw CancellationException("Stopped")
         if (partial.isNotBlank()) {
             agentHistory.add(LLMMessage(role=LLMMessage.Role.ASSISTANT, content=partial,
@@ -12782,7 +12838,7 @@ class ChatViewModel(
         // pace while still avoiding the per-token recompose storm.
         var lastUiUpdateMs = 0L
         var lastFlushedLen = 0
-        // A length watermark suffices for the tail; no third copy of every chunk.
+        // The suffix buffer holds only the deltas since the previous publication.
         // T256 tier 2: per-tool-kind input-delta gates. file_write/file_edit
         // pills churn JSON the user can't read anyway — 1Hz update is plenty;
         // other tools get 5Hz so command/url previews stay legible.
@@ -13481,8 +13537,7 @@ class ChatViewModel(
             // [T-usage-step1] Usage of the attempt currently streaming, merged
             // field by field (UsageChunkMerger). Reset when an attempt starts so
             // a retried or fallen-back request never maxes against the previous
-            // attempt; lastUsage keeps that attempt's value until the new one
-            // reports, as before.
+            // attempt; the current attempt alone supplies this row’s usage.
             var attemptUsage: LLMUsage? = null
             // [T-android-token-usage-output-speed] Wall-clock milliseconds this
             // turn spent streaming, accumulated across every attempt (a
@@ -13491,6 +13546,7 @@ class ChatViewModel(
             // other figure in the Token Usage sheet — unlike iOS, which keeps
             // its equivalent in memory and loses it when the VM goes away.
             var turnStreamMs = 0L
+            var lastAttemptMs = 0L
             // [T-android-maxtokens-stale-log] max_tokens is sized per request
             // from THAT request's predicted input (dynamicMaxTokens(…,
             // dispatchInputTokens) at the dispatch below), like iOS. A second,
@@ -13552,7 +13608,7 @@ class ChatViewModel(
             var checkpointChars = 0
             val managed = interactive && !isHelper && pendingScriptedTurn == null &&
                 (recoveryOptions.retry || recoveryOptions.observe || recoveryOptions.checkpoint || managedGoal || taskControl.hasCheckpoint(turnGen)) &&
-                currentProvider is com.openminis.app.provider.openai.OpenAIProvider &&
+                (currentProvider as? com.openminis.app.provider.openai.OpenAIProvider)?.supportsRecoveryStream == true &&
                 !com.openminis.app.provider.openai.OpenAIProvider.isCodexImageModelId(currentProvider.model.id)
             val extraGoalRequest = goalContinuation
             val recovery = if (managed) RecoveryContext(
@@ -13562,6 +13618,9 @@ class ChatViewModel(
                     taskControl.active(turnGen) && _promptQueue.value.isEmpty() && appInForeground()) },
             ) else null
             if (managed) taskControl.startCall(turnGen)
+            // Keep the per-collection state machine out of the outer suspend method.
+            // One call per turn, same parent Job and dispatcher, no new retry owner.
+            suspend fun collectCurrentTurn() {
             var collectDone = false
             var retryAttempt = 0  // per-turn auto-retry counter (resets on each new turn)
             // [FIX-261029-08] What started this turn's re-sends, so a 429 that
@@ -13575,7 +13634,42 @@ class ChatViewModel(
             // carries, kept across its retries so every attempt sends the same
             // text. See QueuedCallbackReminder.
             var callbackReminder: QueuedCallbackReminder.Plan? = null
+            suspend fun sealFailure(tail: ReplyTail) {
+                val frame = sealFailedReply(
+                    accumulatedText, turnTextSb.toString(), allToolBlocks, turnStartBlockIndex,
+                    if (currentProvider.streamTextIsMonolithic) turnTextBlockIdx else allToolBlocks.lastIndex,
+                    currentTextBlockSb,
+                )
+                // Keep Stop's pending tail registered until the complete immutable frame
+                // supersedes it on Main. The attempt's child publishers have already joined.
+                withContext(Dispatchers.Main) {
+                    if (!liveTurn.isLive(turnGen)) throw CancellationException("Stopped")
+                    updateAssistantMessage(thinkingAssistantId, frame.content, true, frame.toolBlocks, pacedText = true)
+                    replyTails.remove(thinkingAssistantId, tail)
+                }
+            }
+            var resetFailedAttempt = false
             while (!collectDone) {
+                if (resetFailedAttempt) {
+                    // The countdown is over. Before the next request, invalidate both the
+                    // failed attempt and its pending overlay, even if no new token arrives.
+                    discardAttemptBlocks(allToolBlocks, turnStartBlockIndex)
+                    withContext(Dispatchers.Main) {
+                        if (!liveTurn.isLive(turnGen)) throw CancellationException("Stopped")
+                        updateAssistantMessage(thinkingAssistantId, accumulatedText, true, allToolBlocks,
+                            isAwaitingModelResponse = true, pacedText = true)
+                    }
+                    toolInputChunkRings.clear()
+                    dedupeStartCounts.clear()
+                    dedupeCompleteCounts.clear()
+                    inFlightRenamedId.clear()
+                    turnReasoningBlob = null
+                    turnFinishReason = null
+                    turnRefusalCategory = null
+                    turnRefusalExplanation = null
+                    resetFailedAttempt = false
+                }
+                val replyTail = ReplyTail()
                 // [ISS-036, T-provider-live-check] Before every request: is the
                 // provider this turn is about to use still there and enabled?
                 // A stream already open is never interrupted - this only runs
@@ -13672,7 +13766,6 @@ class ChatViewModel(
                     // retry/error handler can still suspend and drain its complete tail.
                     withThinkingStreamAttempt {
                     var tailJob: Job? = null
-                    val replyTail = ReplyTail()
                     var checkThinkingStatus = true
                     fun detachTail() {
                         tailJob?.cancel()
@@ -13784,6 +13877,7 @@ class ChatViewModel(
                         if (recovery == null) requestFlow else requestFlow.flowOn(Dispatchers.IO + recovery)
                     }
                     attemptUsage = null
+                    lastUsage = null
                     turnChunks.collect { chunk ->
                 if (!liveTurn.isLive(turnGen)) throw CancellationException("Obsolete stream")
                 // [T-STALL-DIAG] Mark first byte back from the provider and log
@@ -13991,12 +14085,16 @@ class ChatViewModel(
                         // Coalesce only immutable display snapshots. Full text is retained.
                         val len = turnTextSb.length
                         val nowMs = android.os.SystemClock.elapsedRealtime()
-                        if (!newRun && chunk.text.isNotEmpty()) {
+                        // append and take exchange ownership under the same lock. Once a tick
+                        // takes the suffix, the next append owns a fresh wake even if the old
+                        // coroutine is still returning from Main (notably at a pacing tier).
+                        val firstPending = if (!newRun && chunk.text.isNotEmpty()) {
                             val blockId = allToolBlocks[if (monolithic) turnTextBlockIdx else allToolBlocks.lastIndex].id
-                            if (replyTail.append(blockId, chunk.text)) {
-                                replyTails.compute(thinkingAssistantId) { _, previous ->
-                                    if (liveTurn.isLive(turnGen)) replyTail else previous
-                                }
+                            replyTail.append(blockId, chunk.text)
+                        } else false
+                        if (firstPending) {
+                            replyTails.compute(thinkingAssistantId) { _, previous ->
+                                if (liveTurn.isLive(turnGen)) replyTail else previous
                             }
                         }
                         if (newRun || ChatPacing.ready(accumulatedText.length + len,chunk.text,nowMs-lastUiUpdateMs,
@@ -14017,7 +14115,7 @@ class ChatViewModel(
                                 com.openminis.app.diagnostics.StreamJitterProbe.publish("publish", accumulatedText.length + turnSnap.length)
                                 updateAssistantMessage(assistantId, frameText, true, allToolBlocks, pacedText = true)
                             }
-                        } else if (tailJob?.isActive != true && chunk.text.isNotEmpty()) {
+                        } else if (firstPending) {
                             val wait = ChatPacing.interval(accumulatedText.length + len) - (nowMs - lastUiUpdateMs)
                             tailJob = launch {
                                 kotlinx.coroutines.delay(wait.coerceAtLeast(1L))
@@ -14322,7 +14420,7 @@ class ChatViewModel(
                     }
                     } finally {
                         tailJob?.cancel()
-                        if (liveTurn.isLive(turnGen)) replyTails.remove(thinkingAssistantId, replyTail)
+                        if (collectDone) replyTails.remove(thinkingAssistantId, replyTail)
                         thinkingPublishJob?.cancel()
                         thinkingPublishJob = null
                         // [T-STALL-DIAG] Always stop the first-chunk watchdog —
@@ -14342,11 +14440,14 @@ class ChatViewModel(
                         // then failed still contributes the seconds it really
                         // spent. elapsedRealtime is monotonic, so a clock
                         // change or a doze cannot produce a negative interval.
+                        lastAttemptMs = android.os.SystemClock.elapsedRealtime() - streamStartMs
                         turnStreamMs += android.os.SystemClock.elapsedRealtime() - streamStartMs
                     }
                     } // withThinkingStreamAttempt: the worker is cancelled before scope exit.
                 } catch (e: Exception) {
                     if (e is CancellationException && isRealStreamCancellation(e)) throw e  // real job cancellation
+                    kotlin.coroutines.coroutineContext.ensureActive()
+                    sealFailure(replyTail)
                     if (kotlin.coroutines.coroutineContext.isActive) flushThinking()
                     // [PERF-261126-01] Every path below ends in a retry (same model,
                     // image budget, context self-heal, provider fallback, 429 wait)
@@ -14356,12 +14457,14 @@ class ChatViewModel(
                     // cannot drain the failed attempt's reasoning back onto the bubble.
                     releaseThinking(discard = true)
                     val actual = unwrapFlowException(e)
-                    if (recovery?.handled == true || managedGoal) {
-                        settleManagedFailure(turnGen,turn,recovery,actual,managedGoal,rateLimitRetried,turnTextSb,
+                    if (recovery?.handled == true || managedGoal ||
+                        (interactive && !isHelper && actual is com.openminis.app.provider.openai.StreamDeliveryUnknown)) {
+                        settleManagedFailure(turnGen,turn,recovery,actual,managedGoal,rateLimitRetried || !recoveryOptions.retryRateLimit,turnTextSb,
                             allToolBlocks,turnStartBlockIndex,assistantId,accumulatedText)
                         rateLimitRetried = true
                         continue
                     }
+                    if (actual is com.openminis.app.provider.openai.StreamDeliveryUnknown) throw actual
                     // [PAR-261111-04] Every failed request of a sub agent passes
                     // here: count its stream stalls, and have the first re-send
                     // after one tell it to keep tool calls small.
@@ -14479,9 +14582,6 @@ class ChatViewModel(
                         // recover reasoning that this retry has deliberately discarded.
                         turnThinking.resetBeforeRetry {
                         if (allToolBlocks.size > turnStartBlockIndex) {
-                            while (allToolBlocks.size > turnStartBlockIndex) {
-                                allToolBlocks.removeAt(allToolBlocks.size - 1)
-                            }
                             // [T-android-fallback-text-rewind] Keep this turn's
                             // already-streamed text on screen across the rollback.
                             // `accumulatedText` only folds in `turnTextSb` after the
@@ -14505,6 +14605,7 @@ class ChatViewModel(
                         }
                         }
                         // T307: SB-based per-turn accumulators reset.
+                        resetFailedAttempt = true
                         turnTextSb.setLength(0)
                         lastFlushedLen = 0
                         lastUiUpdateMs = 0L
@@ -14605,6 +14706,7 @@ class ChatViewModel(
                                 context.getString(R.string.request_too_large_images_reduced, ImageBudget.budgetLabel(lowered))
                             }
                             withContext(Dispatchers.Main) { insertSystemInfoBefore(assistantId, notice, "image") }
+                            resetFailedAttempt = true
                             turnTextSb.setLength(0)
                             lastFlushedLen = 0
                             lastUiUpdateMs = 0L
@@ -14652,6 +14754,7 @@ class ChatViewModel(
                             // [T-silence-auto-notices] No chat notice: the
                             // conversation healed itself and continues; the
                             // warning above is the record.
+                            resetFailedAttempt = true
                             turnTextSb.setLength(0)
                             lastFlushedLen = 0
                             lastUiUpdateMs = 0L
@@ -14788,18 +14891,15 @@ class ChatViewModel(
                             toolTitle = "Switched model",
                             toolStatus = ToolBlockStatus.SUCCESS,
                         ))
-                        uncommittedBlocksFrom = assistantId to turnStartBlockIndex
-                        // [T-android-fallback-text-rewind] Same as the retry-
-                        // rollback path above: preserve this turn's streamed text
-                        // (`turnTextSb`) on screen while we switch providers.
-                        // `accumulatedText` hasn't folded it in yet, so bare
-                        // `accumulatedText` would rewind the visible reply. The new
-                        // provider streams into a fresh `turnTextSb` (reset just
-                        // below) and re-publishes `accumulatedText + newTurnText`.
+                        // Move Stop's index with the displayed blocks, never before the Main hop.
                         withContext(Dispatchers.Main) {
-                            updateAssistantMessage(assistantId, accumulatedText + turnTextSb.toString(), true, allToolBlocks)
+                            if (!liveTurn.isLive(turnGen)) throw CancellationException("Stopped")
+                            uncommittedBlocksFrom = assistantId to turnStartBlockIndex
+                            updateAssistantMessage(assistantId, accumulatedText + turnTextSb.toString(), true, allToolBlocks,
+                                pacedText = true)
                         }
                         // Reset turn state for retry with new provider
+                        resetFailedAttempt = true
                         turnTextSb.setLength(0)
                         lastFlushedLen = 0
                         lastUiUpdateMs = 0L
@@ -14857,6 +14957,7 @@ class ChatViewModel(
                             // A 429 arrives before any output, but roll back
                             // like the retry ladder in case it came mid-stream.
                             while (allToolBlocks.size > turnStartBlockIndex) allToolBlocks.removeAt(allToolBlocks.size - 1)
+                            resetFailedAttempt = true
                             turnTextSb.setLength(0)
                             lastFlushedLen = 0
                             lastUiUpdateMs = 0L
@@ -14893,6 +14994,9 @@ class ChatViewModel(
                     }
                 }
             }  // end while (!collectDone)
+            }
+            collectCurrentTurn()
+
 
             // T307: materialise the per-turn StringBuilder ONCE at the
             // turn boundary. After this point everything is plain String
@@ -15032,7 +15136,7 @@ class ChatViewModel(
                             }
                             val leakParts = buildTurnParts(allToolBlocks, turnStartBlockIndex, toolInputMap)
                             val leakMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
-                            persistAssistantTurn(leakParts, lastUsage, null, leakMeta, uiAssistantId = assistantId, streamMs = turnStreamMs)
+                            persistAssistantTurn(leakParts, lastUsage, null, leakMeta, uiAssistantId = assistantId, streamMs = turnStreamMs, attemptMs = lastAttemptMs)
                             withContext(Dispatchers.Main) {
                                 setInlineError(context.getString(R.string.chat_error_dsml_tool_call_leak))
                             }
@@ -15050,7 +15154,7 @@ class ChatViewModel(
                 }
                 val turnParts = buildTurnParts(allToolBlocks, turnStartBlockIndex, toolInputMap)
                 val blockMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
-                persistAssistantTurn(turnParts, lastUsage, turnReasoningContent, blockMeta, uiAssistantId = assistantId, streamMs = turnStreamMs, recoveryRow = savedTextRow)
+                persistAssistantTurn(turnParts, lastUsage, turnReasoningContent, blockMeta, uiAssistantId = assistantId, streamMs = turnStreamMs, recoveryRow = savedTextRow, attemptMs = lastAttemptMs)
                 if (recovery?.handled == true && taskControl.hasCheckpoint(turnGen)) taskControl.replySaved(turnGen)
                 // [T-error-persist-android] Empty-response hint: the model ended a
                 // turn (finish=stop/end_turn) with no visible text anywhere in the
@@ -15579,7 +15683,7 @@ class ChatViewModel(
             }
             dispatchBatch(turn, turnGen, driver, recovery, assistantId, allToolBlocks, accumulatedText,
                 turnStartBlockIndex, toolCalls, toolInputMap, toolInputChunkRings, assistantParts,
-                lastUsage, turnReasoningContent, turnStreamMs, savedTextRow, turnFinishReason)
+                lastUsage, turnReasoningContent, turnStreamMs, savedTextRow, turnFinishReason, lastAttemptMs)
 
             // Auto-title after first exchange (mirrors iOS generateSessionTitleIfNeeded)
             if (turn == 0) {
@@ -17807,33 +17911,35 @@ class ChatViewModel(
             return ToolExecutionResult(msg, false, toolTitle = "Memory (disabled)")
         }
         val result = MemoryTools.executeMemoryWrite(argsJson, repo)
+        if (!result.success) return ToolExecutionResult(result.output,false,toolTitle=result.toolTitle)
         // Record for SessionMemorySheet
         val content = try {
             JSONObject(argsJson).optString("content", "")
         } catch (_: Exception) { "" }
-        _memoryToolRecords.value = _memoryToolRecords.value + MemoryToolRecord(
+        _memoryToolRecords.update { it + MemoryToolRecord(
             title = result.toolTitle,
             isWrite = true,
             preview = content.lines().firstOrNull { it.isNotBlank() }?.take(100) ?: "",
             output = result.output,
             writtenContent = content,
-        )
+        ) }
         return ToolExecutionResult(result.output, result.success, toolTitle = result.toolTitle)
     }
 
     private fun executeMemoryGetTool(argsJson: String): ToolExecutionResult {
+        if (!_memoryEnabled.value) return ToolExecutionResult("Memory is off for this session.", false)
         val repo = memoryRepository ?: return ToolExecutionResult("Error: Memory not available", false)
         val result = MemoryTools.executeMemoryGet(argsJson, repo)
         val keywords = try {
             JSONObject(argsJson).optString("keywords", "")
         } catch (_: Exception) { "" }
-        _memoryToolRecords.value = _memoryToolRecords.value + MemoryToolRecord(
+        _memoryToolRecords.update { it + MemoryToolRecord(
             title = result.toolTitle,
             isWrite = false,
             preview = if (keywords.isNotBlank()) "Search: $keywords" else result.output.take(100),
             output = result.output,
             keywords = keywords,
-        )
+        ) }
         return ToolExecutionResult(result.output, result.success, toolTitle = result.toolTitle)
     }
 
@@ -18304,11 +18410,12 @@ class ChatViewModel(
         // change reads as — hence a NEW key rather than a changed one.
         streamMs: Long = 0L,
         recoveryRow: String? = null,
+        attemptMs: Long = streamMs,
     ): String? {
         if (parts.isEmpty()) return null
         val partsJson = buildAssistantPartsJson(parts, toolBlockMeta)
         val tokenJson = usage?.let {
-            """{"inputTokens":${it.inputTokens},"outputTokens":${it.outputTokens},"cacheCreationTokens":${it.cacheCreationInputTokens ?: 0},"cacheReadTokens":${it.cacheReadInputTokens ?: 0},"latestContextTokens":${it.latestContextTokens},"streamMs":$streamMs${com.openminis.app.usage.StoredUsageJson.extraFields(it)}${calibrationJsonFields()}}"""
+            """{"inputTokens":${it.inputTokens},"outputTokens":${it.outputTokens},"cacheCreationTokens":${it.cacheCreationInputTokens ?: 0},"cacheReadTokens":${it.cacheReadInputTokens ?: 0},"latestContextTokens":${it.latestContextTokens},"streamMs":$streamMs,"attemptMs":$attemptMs${com.openminis.app.usage.StoredUsageJson.extraFields(it)}${calibrationJsonFields()}}"""
         }
         val entity = if (recoveryRow != null) chatRepository.finalizeRecoveryText(activeSessionId, recoveryRow, partsJson, tokenJson, reasoningContent)
         else chatRepository.appendMessage(
@@ -18318,6 +18425,8 @@ class ChatViewModel(
             // the session row — see currentModelSnapshot().
             modelSnapshot = currentModelSnapshot(),
         )
+
+        refreshComposerMeter()
 
         // [T-android-usage-capsule-live] Stamp the usage capsule's data onto
         // the LIVE bubble, not just the DB row.
@@ -18690,32 +18799,34 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
             )
         }
         val result = MemoryTools.executeMemoryWrite(argsJson, repo)
+        if (!result.success) return result
         val content = try {
             JSONObject(argsJson).optString("content", "")
         } catch (_: Exception) { "" }
-        _memoryToolRecords.value = _memoryToolRecords.value + MemoryToolRecord(
+        _memoryToolRecords.update { it + MemoryToolRecord(
             title = result.toolTitle,
             isWrite = true,
             preview = content.lines().firstOrNull { it.isNotBlank() }?.take(100) ?: "",
             output = result.output,
             writtenContent = content,
-        )
+        ) }
         return result
     }
 
     fun executeMemoryGet(argsJson: String): MemoryTools.ToolResult {
+        if (!_memoryEnabled.value) return MemoryTools.ToolResult("Memory is off for this session.", false)
         val repo = memoryRepository ?: return MemoryTools.ToolResult("Error: Memory not available", false)
         val result = MemoryTools.executeMemoryGet(argsJson, repo)
         val keywords = try {
             JSONObject(argsJson).optString("keywords", "")
         } catch (_: Exception) { "" }
-        _memoryToolRecords.value = _memoryToolRecords.value + MemoryToolRecord(
+        _memoryToolRecords.update { it + MemoryToolRecord(
             title = result.toolTitle,
             isWrite = false,
             preview = if (keywords.isNotBlank()) "Search: $keywords" else result.output.take(100),
             output = result.output,
             keywords = keywords,
-        )
+        ) }
         return result
     }
 
@@ -18880,7 +18991,8 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
      * could not be pressed during it; now it can, and without this the
      * message would still go out after the copy, with nothing showing a run.
      */
-    private val sendIngestStopped = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var sendIngestStopped = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var sendPreparation: java.io.Closeable? = null
 
     /**
      * Compute a unique-on-disk filename inside [dir] for [original]. Strips
@@ -19674,6 +19786,8 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
         // [FIX-261121-01] A send still storing its attachments has no
         // streamJob yet: this is what stops it.
         if (wasStreaming && streamJob?.isActive != true) sendIngestStopped.set(true)
+        sendPreparation?.close()
+        sendPreparation = null
         streamJob?.cancel()
         _isStreaming.value = false
         // T-streaming-side-channel: flush any in-flight delta back into the

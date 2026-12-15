@@ -8,6 +8,7 @@ import java.net.InetSocketAddress
 import java.net.NoRouteToHostException
 import java.net.Proxy
 import java.net.Socket
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.GeneralSecurityException
@@ -128,7 +129,12 @@ internal class RecoveryAttempt(
         mark(if (this.proxy) Stage.PROXY_OR_TUNNEL else Stage.TCP)
     }
     override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?, ioe: IOException) {
-        tcpFailed = !tls && !socks && (ioe is ConnectException || ioe is NoRouteToHostException || (ioe is SocketTimeoutException && !this.proxy))
+        // This callback, unlike callFailed(), is proof of a failed connection leg.
+        // Android also throws plain SocketException (ECONNABORTED, ENETRESET).
+        // Never infer non-delivery by matching exception text after headers or a write.
+        tcpFailed = !sent && !tls && !socks && !ioe.securityFailure() &&
+            (ioe is ConnectException || ioe is NoRouteToHostException ||
+                (!this.proxy && stage == Stage.TCP && (ioe is SocketTimeoutException || ioe is SocketException)))
     }
     override fun secureConnectStart(call: Call) { tls = true; mark(Stage.TLS) }
     override fun connectionAcquired(call: Call, connection: Connection) = mark(Stage.ACQUIRED)

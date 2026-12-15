@@ -1407,6 +1407,12 @@ class OpenAIProvider private constructor(
         }
     }
 
+    /** A single gate shared with the VM: a caller with an unsupported request must not
+     * open a checkpoint that the legacy transport cannot complete. */
+    internal val supportsRecoveryStream: Boolean
+        get() = !isCodexImageModel && absoluteEndpointOverride == null &&
+            chatExtraBody.isEmpty() && chatExtraHeaders.isEmpty()
+
     private fun rawStreamMessage(
         messages: List<LLMMessage>,
         systemPrompt: String?,
@@ -1420,9 +1426,7 @@ class OpenAIProvider private constructor(
         // A VM-issued context is the sole opt-in. Keep image generation, passthrough
         // and other callers on their existing implementation, including its diagnostics.
         val recovery = kotlinx.coroutines.currentCoroutineContext()[com.openminis.app.network.RecoveryContext]
-        if (recovery != null && !isCodexImageModel && codexTopLevel == null &&
-            absoluteEndpointOverride == null && chatExtraBody.isEmpty() && chatExtraHeaders.isEmpty()
-        ) {
+        if (recovery != null && supportsRecoveryStream && codexTopLevel == null) {
             try {
                 controlledStream(recovery, messages, systemPrompt, maxTokens, temperature, imageParts, tools, thinkingLevel) { send(it) }
                 channel.close()
@@ -1667,6 +1671,11 @@ class OpenAIProvider private constructor(
                     "No response from the server ${ttfbBudgetMs / 1000} seconds after the request — it had not started answering",
                 )
             }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            // This is the unguarded path (custom endpoints/images/non-interactive calls).
+            // Never loop the bare POST: execute() cannot prove it was not written.
+            com.openminis.app.provider.TlsFailure.toLLMError(e,basePath)?.let { throw it }
+            if (e is java.net.SocketException) throw StreamDeliveryUnknown()
             throw e
         } finally {
             headersArrived.set(true)
@@ -2569,7 +2578,13 @@ class OpenAIProvider private constructor(
             // [FIX-261104-12] The watchdog's cancel surfaces here as an
             // IOException ("Canceled" / "Socket closed"): report the stall.
             val stall = silenceStall.get()
-            cancel("Stream error", if (stall != null) LLMError.TransientError(silence.message(stall)) else mapError(e))
+            if (e is CancellationException) throw e
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            // Close with cause to drain accepted events. A broken socket after headers
+            // must not trigger the ordinary retry ladder or an always-fallback POST.
+            val failure = if (e is IOException && stall == null && e is java.net.SocketException)
+                StreamDeliveryUnknown() else if (stall != null) LLMError.TransientError(silence.message(stall)) else mapError(e)
+            channel.close(failure)
         } finally {
             silenceWatchdog.cancel()
             reader.close()
@@ -4896,6 +4911,8 @@ internal class EffortRejectedRetry(val original: LLMError) : Exception(original.
 
 /** [FIX-261118-02] The server refused Ultrafast; the caller re-sends as "priority". */
 internal class ServiceTierRejectedRetry(val original: LLMError) : Exception(original.message, original)
+
+internal class StreamDeliveryUnknown : IOException("网络连接意外中断，请求可能已送达。已停止自动重发，请检查现有结果。")
 
 private class CallWatchState {
     /** Set by requestBodyEnd — the moment upload finished (monotonic nanos). */

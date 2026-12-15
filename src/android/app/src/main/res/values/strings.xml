@@ -3134,4 +3134,9 @@
     <string name="usage_retry_58">Retry</string>
     <string name="usage_recent_58">Recent request</string>
     <string name="usage_recent_note_58">—: not reported by the provider.</string>
+    <string name="composer_rounds_59">rounds</string>
+    <string name="composer_steps_59">steps</string>
+    <string name="composer_cache_59_label">cache</string>
+    <string name="composer_context_59_label">context</string>
+    <string name="composer_token_status">Token status</string>
 </resources>

@@ -2855,4 +2855,9 @@
     <string name="usage_retry_58">重試</string>
     <string name="usage_recent_58">最近一次請求</string>
     <string name="usage_recent_note_58">— 表示服務商未上報</string>
+    <string name="composer_rounds_59">輪</string>
+    <string name="composer_steps_59">步</string>
+    <string name="composer_cache_59_label">快取命中</string>
+    <string name="composer_context_59_label">上下文</string>
+    <string name="composer_token_status">權杖狀態</string>
 </resources>

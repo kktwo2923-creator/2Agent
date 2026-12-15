@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memory_sources_title">下一轮上下文预览</string>
+    <string name="memory_sources_help">按当前文件预估，下一轮可使用全局记忆和最近最多 3 篇日志，日志从旧到新排列。点按文件可编辑完整原文。</string>
+    <string name="memory_sources_off">此会话已关闭记忆，下一轮不会加载 GLOBAL.md 和每日日志。SOUL.md 不受影响。</string>
+    <string name="memory_soul_separate">人格设定 · 不受记忆开关影响</string>
+    <string name="memory_global_empty">暂无内容 · 点按添加全局记忆</string>
+    <string name="memory_source_partial">部分内容 · %1$d / %2$d 字节</string>
+    <string name="memory_source_full">完整内容 · %1$d 字节</string>
+    <string name="memory_default_help">仅影响新会话。在单个会话中使用 /memory 可切换该会话的记忆开关。</string>
+    <string name="memory_files_help">GLOBAL.md 保存通用偏好，每日日志记录对话中保存的记忆。</string>
+    <string name="memory_global_help">开启记忆的会话可使用这些偏好。你也可以要求助手更新此文件。</string>
+    <string name="memory_filter_label">按文件名或首行预览筛选</string>
+    <string name="memory_filter_no_match">没有匹配的文件，请换个文件名或首行关键词。</string>
+    <string name="memory_load_failed">无法加载记忆，请重试。</string>
+    <string name="memory_delete_failed">无法删除记忆文件。</string>
+    <string name="memory_save_conflict">未保存：文件已被修改或无法写入。草稿仍在，请先复制草稿再重新打开文件。</string>
+</resources>

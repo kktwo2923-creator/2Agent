@@ -492,6 +492,10 @@ interface ChatDao {
     @Query("SELECT token_usage FROM messages WHERE session_id = :sessionId AND token_usage IS NOT NULL ORDER BY sort_order ASC")
     suspend fun tokenUsages(sessionId: String): List<String>
 
+    // A missing usage row is significant here. Do not expose prompts or tool output to the meter.
+    @Query("SELECT COALESCE(token_usage, '') AS reading FROM messages WHERE session_id = :sessionId AND role = 'assistant' ORDER BY sort_order ASC, created_at ASC, id ASC")
+    suspend fun composerUsageRows(sessionId: String): List<String>
+
     /**
      * Fetch all token usage records joined with session model_id for aggregation.
      *

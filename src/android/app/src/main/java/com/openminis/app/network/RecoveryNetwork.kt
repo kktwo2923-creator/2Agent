@@ -13,6 +13,7 @@ internal class RecoveryNetwork : Closeable {
     data class State(val online: Boolean?, val generation: Long)
     val state = MutableStateFlow(State(null, 0L))
     private var identity: Any? = null
+    private var blocked = false
     private var links: Any? = null
     private var transports: Any? = null
     private var unregister: (() -> Unit)? = null
@@ -23,9 +24,17 @@ internal class RecoveryNetwork : Closeable {
     @Synchronized fun default(id: Any?) {
         if (state.value.online != null && identity == id) return
         identity = id
+        blocked = false
         links = null
         transports = null
         publish(id != null)
+    }
+    // Android may retain the same default network while temporarily withholding UID access.
+    // A blocked path is not a new network and must not be promoted by a link notification.
+    @Synchronized fun blocked(id: Any, value: Boolean) {
+        if (identity != id || blocked == value) return
+        blocked = value
+        publish(!blocked)
     }
     @Synchronized fun lost(id: Any) { if (identity == id) default(null) }
     @Synchronized fun properties(id: Any, next: Any, isLink: Boolean) {
@@ -33,7 +42,7 @@ internal class RecoveryNetwork : Closeable {
         val previous = if (isLink) links else transports
         if (isLink) links = next else transports = next
         // Initial attribute notifications belong to onAvailable, not a second path.
-        if (previous != null && previous != next) publish(true)
+        if (previous != null && previous != next) publish(!blocked)
     }
 
     fun open(context: Context?): RecoveryNetwork {
@@ -43,6 +52,8 @@ internal class RecoveryNetwork : Closeable {
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = default(network)
                 override fun onLost(network: Network) = lost(network)
+                override fun onBlockedStatusChanged(network: Network, blocked: Boolean) =
+                    this@RecoveryNetwork.blocked(network, blocked)
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     properties(network, (0..5).filter { caps.hasTransport(it) }, false)
                 }

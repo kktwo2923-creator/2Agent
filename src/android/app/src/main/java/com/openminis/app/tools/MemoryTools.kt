@@ -56,7 +56,7 @@ object MemoryTools {
             })
             put("keywords", JSONObject().apply {
                 put("type", "string")
-                put("description", "Space-separated keywords for fuzzy matching (e.g. 'python preference' or 'API key setup'). All keywords must appear in a line or its surrounding context for a match. Leave empty to return full memory files.")
+                put("description", "Space-separated keywords for fuzzy matching (e.g. 'python preference' or 'API key setup'). Match all keywords within one saved entry. Leave blank for a size-limited preview; search for older details.")
             })
         }
 

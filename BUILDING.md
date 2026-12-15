@@ -2,7 +2,7 @@
 
 [返回首页](README.md) · [第三方组件](THIRD_PARTY_NOTICES.md) · [运行时设计](docs/ARCHITECTURE.md)
 
-当前目标：`com.ktwo.a2agent`，`1.16.8` / `58`，`arm64-v8a`，`minSdk 26`，`targetSdk 35`，`compileSdk 36`。手机上运行应用和在电脑上构建应用是两件事：**构建不需要 Root**。
+当前目标：`com.ktwo.a2agent`，`1.16.10` / `60`，`arm64-v8a`，`minSdk 26`，`targetSdk 35`，`compileSdk 36`。手机上运行应用和在电脑上构建应用是两件事：**构建不需要 Root**。
 
 ## 1. 工具链
 

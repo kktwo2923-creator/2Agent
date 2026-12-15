@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memory_sources_title">下一輪上下文預覽</string>
+    <string name="memory_sources_help">依目前的檔案預估，下一輪可使用全域記憶和最近最多 3 篇日誌，日誌由舊到新排列。點選檔案可編輯完整原文。</string>
+    <string name="memory_sources_off">此工作階段已關閉記憶，下一輪不會載入 GLOBAL.md 和每日日誌。SOUL.md 不受影響。</string>
+    <string name="memory_soul_separate">人格設定 · 不受記憶開關影響</string>
+    <string name="memory_global_empty">尚無內容 · 點選新增全域記憶</string>
+    <string name="memory_source_partial">部分內容 · %1$d / %2$d 位元組</string>
+    <string name="memory_source_full">完整內容 · %1$d 位元組</string>
+    <string name="memory_default_help">僅影響新的工作階段。使用 /memory 可切換個別工作階段的記憶開關。</string>
+    <string name="memory_files_help">GLOBAL.md 儲存共用偏好設定，每日日誌則記錄對話中儲存的記憶。</string>
+    <string name="memory_global_help">開啟記憶的工作階段可使用這些偏好設定。你也可以請助理更新此檔案。</string>
+    <string name="memory_filter_label">依檔名或首行預覽篩選</string>
+    <string name="memory_filter_no_match">找不到相符的檔案，請換個檔名或首行關鍵字。</string>
+    <string name="memory_load_failed">無法載入記憶，請再試一次。</string>
+    <string name="memory_delete_failed">無法刪除記憶檔案。</string>
+    <string name="memory_save_conflict">未儲存：檔案已被修改或無法寫入。草稿仍在，請先複製草稿再重新開啟檔案。</string>
+</resources>

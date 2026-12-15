@@ -499,6 +499,12 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- Bounded preparation of a foreground user send; same dataSync permission. -->
+        <service
+            android:name=".service.SendPreparationService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- [T-android-backup-fgs] Keeps a running backup alive in the
              background (progress notification + wake lock). Started by
              BackupRunController, stops itself when the run ends. -->

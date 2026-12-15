@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memory_sources_title">Next turn preview</string>
+    <string name="memory_sources_help">Based on the files available now. The next turn can include global memory and up to three recent daily logs, oldest first. Open a file to edit the full text.</string>
+    <string name="memory_sources_off">Memory is off for this chat. GLOBAL.md and daily logs are excluded. SOUL.md is separate.</string>
+    <string name="memory_soul_separate">Persona · independent of memory</string>
+    <string name="memory_global_empty">Empty · tap to add global memory</string>
+    <string name="memory_source_partial">Partial · %1$d of %2$d bytes</string>
+    <string name="memory_source_full">Full · %1$d B</string>
+    <string name="memory_default_help">Only affects new chats. Use /memory to change the setting for an individual chat.</string>
+    <string name="memory_files_help">GLOBAL.md stores shared preferences. Daily logs contain memories saved during conversations.</string>
+    <string name="memory_global_help">Chats with memory enabled can use these preferences. You can ask the agent to update this file.</string>
+    <string name="memory_filter_label">Filter by name or first line</string>
+    <string name="memory_filter_no_match">No matching files. Try a different name or first line.</string>
+    <string name="memory_load_failed">Could not load memory. Please try again.</string>
+    <string name="memory_delete_failed">Could not delete the memory file.</string>
+    <string name="memory_save_conflict">Not saved. The file changed or could not be written. Your draft is still here. Copy it before reopening the file.</string>
+</resources>

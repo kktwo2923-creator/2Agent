@@ -45,118 +45,306 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.openminis.app.agent.SoulStore
+import com.openminis.app.data.MemoryGlobalPrefs
 import com.openminis.app.data.repository.MemoryRepository
-import com.openminis.app.ui.components.DialogTextField
+import com.openminis.app.ui.components.DocumentEditorField
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/**
- * Settings-level memory file management.
- * Lists GLOBAL.md + daily logs in grouped card style.
- * Tapping a file navigates to a full-page editor.
- * GLOBAL.md cannot be deleted.
- * Mirrors iOS MemoryManagementView.
+/** Shared by both file editors. Never keep a memory document in saved instance state.
+ * Null means not loaded; the empty string is a valid, editable document.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+internal class MemoryDocument {
+    var original by mutableStateOf<String?>(null)
+        private set
+    var draft by mutableStateOf("")
+    var readFailed by mutableStateOf(false)
+        private set
+    var saveFailed by mutableStateOf(false)
+        private set
+    var saving by mutableStateOf(false)
+        private set
+
+    suspend fun load(repository: MemoryRepository, name: String) {
+        readFailed = false
+        try {
+            val text = withContext(Dispatchers.IO) { repository.readFile(name) }
+            original = text
+            draft = text
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            readFailed = true
+        }
+    }
+
+    fun cancelEdit() {
+        draft = original.orEmpty()
+        saveFailed = false
+    }
+
+    /** Commit exactly the submitted revision. Typing during a write must not close the editor. */
+    suspend fun save(context: Context, repository: MemoryRepository, name: String): Boolean {
+        val expected = original ?: return false
+        if (saving) return false
+        saving = true
+        saveFailed = false
+        val submitted = draft
+        try {
+            val saved = withContext(Dispatchers.IO) {
+                if (!repository.saveIfUnchanged(name, expected, submitted)) return@withContext null
+                if (name == "SOUL.md") {
+                    // The repository restores hidden profile fields. Re-read only the editor view.
+                    SoulStore.refreshCache(context)
+                    repository.readFile(name)
+                } else submitted
+            }
+            if (saved == null) {
+                saveFailed = true
+                return false
+            }
+            original = saved
+            if (draft != submitted) return false
+            draft = saved
+            return true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            saveFailed = true
+            return false
+        } finally {
+            saving = false
+        }
+    }
+}
+
+@Composable
+internal fun rememberMemoryDocument(repository: MemoryRepository, name: String): MemoryDocument {
+    val document = remember(repository, name) { MemoryDocument() }
+    LaunchedEffect(document) { document.load(repository, name) }
+    return document
+}
+
+@Composable
+internal fun MemoryLoadStatus(failed: Boolean, retry: () -> Unit) {
+    if (failed) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(stringResource(R.string.memory_load_failed), color = MaterialTheme.colorScheme.error)
+            MinisTextButton(onClick = retry) { Text(stringResource(R.string.usage_retry)) }
+        }
+    } else {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+internal fun MemorySaveStatus(document: MemoryDocument) {
+    if (document.saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (document.saveFailed) {
+        Text(
+            stringResource(R.string.memory_save_conflict),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/** A local, case-insensitive filter. A query never triggers a new file read. */
+internal fun filterMemoryFiles(
+    files: List<MemoryRepository.MemoryFileInfo>,
+    query: String,
+): List<MemoryRepository.MemoryFileInfo> {
+    val term = query.trim()
+    if (term.isEmpty()) return files
+    return files.filter { it.name.contains(term, ignoreCase = true) || it.preview.contains(term, ignoreCase = true) }
+}
+
 @Composable
 fun MemoryManagementScreen(
     memoryRepository: MemoryRepository,
     onBack: () -> Unit,
     onFileClick: (fileName: String, isGlobal: Boolean) -> Unit = { _, _ -> },
 ) {
-    var files by remember { mutableStateOf<List<MemoryRepository.MemoryFileInfo>>(emptyList()) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var files by remember(memoryRepository) { mutableStateOf<List<MemoryRepository.MemoryFileInfo>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var refresh by remember { mutableStateOf(0) }
+    var query by rememberSaveable { mutableStateOf("") }
     var deleteFileName by remember { mutableStateOf<String?>(null) }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    // [T-memory-global-toggle-settings-ui-android] Global default for
-    // newly-created sessions. Stored separately from per-session
-    // memoryEnabled (which lives in the sessions DB row) so toggling
-    // here never retroactively rewrites existing chats. Read once on
-    // entry; the Switch's onCheckedChange writes back synchronously
-    // and updates the local state mirror.
-    var globalMemoryOn by remember {
-        mutableStateOf(com.openminis.app.data.MemoryGlobalPrefs.isGlobalEnabled(context))
-    }
+    var deleting by remember { mutableStateOf(false) }
+    val deleteFailed = stringResource(R.string.memory_delete_failed)
+    var globalMemoryOn by remember { mutableStateOf(MemoryGlobalPrefs.isGlobalEnabled(context)) }
 
-    LaunchedEffect(Unit) {
-        files = memoryRepository.listAllFiles()
-    }
-
-    SettingsScaffold(title = stringResource(R.string.memory_title), onBack = onBack) {
-        // Always-visible global toggle — sits above the file list so the
-        // user finds it whether or not any memory files exist yet.
-        SettingsSection(
-            header = stringResource(R.string.settings_memory_global_header),
-            footer = stringResource(R.string.settings_memory_global_footer),
-        ) {
-            SettingsSwitchRow(
-                title = stringResource(R.string.settings_memory_global_enabled_title),
-                subtitle = stringResource(R.string.settings_memory_global_enabled_subtitle),
-                checked = globalMemoryOn,
-                onCheckedChange = { newValue ->
-                    globalMemoryOn = newValue
-                    com.openminis.app.data.MemoryGlobalPrefs.setGlobalEnabled(context, newValue)
-                },
-                showDivider = false,
-            )
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (files.isEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(stringResource(R.string.memory_empty_title), style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    stringResource(R.string.memory_empty_description),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    // Re-query on return from a file editor, including on hosts that keep this screen composed.
+    LaunchedEffect(memoryRepository, lifecycle, refresh) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            failed = false
+            try {
+                files = withContext(Dispatchers.IO) { memoryRepository.listAllFiles() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
             }
-        } else {
-            SettingsSection(
-                header = stringResource(R.string.memory_section_files),
-                footer = stringResource(R.string.memory_section_footer),
-            ) {
-                files.forEachIndexed { index, file ->
-                    MemoryFileRow(
-                        file = file,
-                        onClick = { onFileClick(file.name, file.isGlobal) },
-                        onDelete = if (!file.isGlobal) { { deleteFileName = file.name } } else null,
+        }
+    }
+
+    val all = files
+    val visible = remember(all, query) { filterMemoryFiles(all.orEmpty(), query) }
+    SettingsScaffold(title = stringResource(R.string.memory_title), onBack = onBack, scrollable = false) {
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            item(key = "default") {
+                SettingsSection(
+                    header = stringResource(R.string.settings_memory_global_header),
+                    footer = stringResource(R.string.memory_default_help),
+                ) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.settings_memory_global_enabled_title),
+                        subtitle = stringResource(R.string.settings_memory_global_enabled_subtitle),
+                        checked = globalMemoryOn,
+                        onCheckedChange = {
+                            globalMemoryOn = it
+                            MemoryGlobalPrefs.setGlobalEnabled(context, it)
+                        },
+                        showDivider = false,
                     )
-                    if (index < files.size - 1) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                }
+            }
+            if (failed || all == null) {
+                item { Box(Modifier.padding(16.dp)) { MemoryLoadStatus(failed) { refresh++ } } }
+            } else if (all.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(stringResource(R.string.memory_empty_title), style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            stringResource(R.string.memory_empty_description),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                item(key = "filter") {
+                    val focus = LocalFocusManager.current
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.memory_filter_label)) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = if (query.isEmpty()) null else {
+                            {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.chat_search_clear))
+                                }
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                    )
+                }
+                if (visible.isEmpty()) {
+                    item {
+                        Text(
+                            stringResource(R.string.memory_filter_no_match),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
+                        )
+                    }
+                } else {
+                    item {
+                        SettingsSection(header = stringResource(R.string.memory_section_files), topGap = 4.dp) {}
+                    }
+                    itemsIndexed(visible, key = { _, file -> file.name }) { index, file ->
+                        val top = if (index == 0) 14.dp else 0.dp
+                        val bottom = if (index == visible.lastIndex) 14.dp else 0.dp
+                        Column(
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp)
+                                .clip(RoundedCornerShape(top, top, bottom, bottom))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                        ) {
+                            MemoryFileRow(
+                                file = file,
+                                onClick = { if (!deleting) onFileClick(file.name, file.isGlobal) },
+                                onDelete = if (file.isGlobal) null else { { if (!deleting) deleteFileName = file.name } },
+                            )
+                            if (index < visible.lastIndex) HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            )
+                        }
+                    }
+                    item {
+                        Text(
+                            stringResource(R.string.memory_files_help),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 
-    // Delete confirmation
-    if (deleteFileName != null) {
+    deleteFileName?.let { name ->
         AlertDialog(
-            onDismissRequest = { deleteFileName = null },
-            title = { Text(stringResource(R.string.memory_delete_confirm_title, deleteFileName ?: "")) },
+            onDismissRequest = { if (!deleting) deleteFileName = null },
+            title = { Text(stringResource(R.string.memory_delete_confirm_title, name)) },
             text = { Text(stringResource(R.string.memory_delete_confirm_text)) },
             confirmButton = {
-                MinisTextButton(onClick = {
-                    deleteFileName?.let {
-                        memoryRepository.deleteFile(it)
-                        files = memoryRepository.listAllFiles()
+                MinisTextButton(enabled = !deleting, onClick = {
+                    deleting = true
+                    scope.launch {
+                        val removed = try {
+                            withContext(Dispatchers.IO) { memoryRepository.deleteFile(name) }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (!removed) Toast.makeText(context, deleteFailed, Toast.LENGTH_SHORT).show()
+                        else files = files?.filterNot { it.name == name }
+                        refresh++
+                        deleting = false
+                        deleteFileName = null
                     }
-                    deleteFileName = null
                 }) {
                     Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                MinisTextButton(onClick = { deleteFileName = null }) {
+                MinisTextButton(enabled = !deleting, onClick = { deleteFileName = null }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },
@@ -269,19 +457,7 @@ private fun MemoryFileRow(
     }
 }
 
-/**
- * Full-page memory file editor, matching iOS MemoryFileEditView.
- * Monospaced text. The Save button stays ALWAYS visible.
- *
- * [T-global-memory-save-always-visible] Previously the Save action was
- * gated on a `hasChanges` flag that only flipped true inside the field's
- * onValueChange. Programmatic content changes (paste, IME commit, state
- * restore) don't always route through onValueChange, so Save could fail
- * to appear after a paste until the user typed another key — the exact
- * symptom reported on iOS/macOS. Keeping Save permanently
- * visible removes the dependency entirely; saveFile is idempotent so a
- * no-op Save on unchanged content is harmless.
- */
+/** The Save button is always visible, but cannot write an uninitialized buffer. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MemoryFileEditScreen(
@@ -290,21 +466,10 @@ fun MemoryFileEditScreen(
     memoryRepository: MemoryRepository,
     onBack: () -> Unit,
 ) {
-    var content by remember { mutableStateOf("") }
-    var saveError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
-    // [T-memory-save-toast-feedback] Confirm Save actually committed by
-    // flashing a toast — previously the Save tap silently closed nothing,
-    // showed no state change, and the user had no signal that the edit
-    // landed (user-reported confusion). Reuses the existing
-    // memory_save_toast string already wired for the per-chat memory
-    // detail editor's SavedToast so the wording stays consistent.
+    val scope = rememberCoroutineScope()
+    val document = rememberMemoryDocument(memoryRepository, fileName)
     val savedToastText = stringResource(R.string.memory_save_toast)
-
-    LaunchedEffect(fileName) {
-        content = memoryRepository.readFile(fileName)
-    }
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -315,70 +480,50 @@ fun MemoryFileEditScreen(
                     }
                 },
                 actions = {
-                    // [T-global-memory-save-always-visible] Always render Save —
-                    // no hasChanges gate (see KDoc above).
-                    MinisTextButton(onClick = {
-                        try {
-                            memoryRepository.saveFile(fileName, content)
-                            saveError = null
-                            android.widget.Toast.makeText(
-                                context,
-                                savedToastText,
-                                android.widget.Toast.LENGTH_SHORT,
-                            ).show()
-                        } catch (e: Exception) {
-                            saveError = e.message
-                        }
-                    }) {
-                        Text("Save")
-                    }
+                    MinisTextButton(
+                        enabled = document.original != null && !document.saving,
+                        onClick = {
+                            scope.launch {
+                                if (document.save(context, memoryRepository, fileName)) {
+                                    Toast.makeText(context, savedToastText, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                    ) { Text(stringResource(R.string.memory_action_save)) }
                 },
             )
         },
     ) { padding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Editor. [T-android-editor-keyboard-overlap] The caret stays
-            // above the keyboard; see DocumentEditorField.
-            com.openminis.app.ui.components.DocumentEditorField(
-                value = content,
-                onValueChange = {
-                    content = it
-                },
-                textStyle = MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                ),
-                placeholder = stringResource(R.string.memory_editor_placeholder),
-                outlined = true,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
-
-            // Footer text
-            if (isGlobal) {
-                Text(
-                    stringResource(R.string.memory_global_footer),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            Spacer(Modifier.height(8.dp))
+            if (document.original == null) {
+                MemoryLoadStatus(document.readFailed) {
+                    scope.launch { document.load(memoryRepository, fileName) }
+                }
+            } else {
+                MemorySaveStatus(document)
+                DocumentEditorField(
+                    value = document.draft,
+                    onValueChange = { document.draft = it },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    ),
+                    placeholder = stringResource(R.string.memory_editor_placeholder),
+                    outlined = true,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
+                if (isGlobal) {
+                    Text(
+                        stringResource(R.string.memory_global_help),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
             }
-
-            if (saveError != null) {
-                Text(
-                    saveError!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

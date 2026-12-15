@@ -888,6 +888,13 @@ object SessionActivityTracker {
         if (AgentForegroundService.isAlive && shouldRunService()) updateService()
     }
 
+    // The activity counter has no ProcessLifecycleOwner background debounce. Fail closed.
+    internal fun beginSendPreparation(onStop: () -> Unit): java.io.Closeable? {
+        val app = appContext as? com.openminis.app.MinisApp ?: return null
+        if (!app.isAppForeground() || AgentForegroundService.isLivePromoted) return null
+        return SendPreparationService.begin(app, onStop)
+    }
+
     /**
      * [T-scheduled-active-session-android] The notification's Stop: stop every
      * running loop AND turn off the scheduled tasks of every chat they keep
@@ -897,6 +904,7 @@ object SessionActivityTracker {
      */
     fun stopAllByUser() {
         cancelAllActiveStreams()
+        SendPreparationService.stopByUser()
         val context = appContext ?: return
         val manager = com.openminis.app.scheduled.ScheduledTaskManager(context)
         for (sid in _scheduledSessions.value) {
