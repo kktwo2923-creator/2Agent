@@ -20,6 +20,8 @@ object AssistantTextVisibility {
 
     fun rendersNothing(content: String): Boolean {
         if (content.isEmpty()) return true
+        // Every UTF-16 code unit needs at least one UTF-8 byte, even malformed input.
+        if (content.length > MAX_INVISIBLE_LENGTH) return false
         if (content.toByteArray(Charsets.UTF_8).size > MAX_INVISIBLE_LENGTH) return false
         return emptyLink.replace(content.trim(), "").isBlank()
     }

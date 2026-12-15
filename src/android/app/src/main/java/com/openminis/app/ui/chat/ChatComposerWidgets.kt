@@ -384,8 +384,7 @@ internal fun InputCircleButton(
     Box(
         modifier = Modifier
             .size(38.dp)
-            .background(ChatColors.inputIconBg, CircleShape)
-            .border(0.5.dp, ChatColors.inputIconBorder, CircleShape)
+            .background(ChatFinish.controlFill(), CircleShape)
             .clip(CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -413,15 +412,13 @@ internal fun MicButton(
     isVoiceActive: Boolean = false,
 ) {
     val bg = if (isRecording) Color.Red.copy(alpha = 0.15f)
-             else ChatColors.inputIconBg
+             else ChatFinish.controlFill()
     val tint = if (isRecording) Color.Red
                else MaterialTheme.colorScheme.onSurfaceVariant
-    val borderColor = if (isRecording) Color.Transparent else ChatColors.inputIconBorder
     Box(
         modifier = Modifier
             .size(38.dp)
             .background(bg, CircleShape)
-            .border(0.5.dp, borderColor, CircleShape)
             .clip(CircleShape)
             .combinedClickable(
                 onClick = onClick,

@@ -908,7 +908,7 @@ fun ChatScreen(
     // can position the cursor (e.g. AFTER the leading "/" when the slash
     // button inserts it) — a plain String overload would reset cursor to 0
     // on every external write.
-    var inputFieldValue by remember {
+    var inputFieldValue by remember(viewModel) {
         mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(""))
     }
     // T217-2: suppress IME commits arriving briefly after send. clearFocus
@@ -957,8 +957,12 @@ fun ChatScreen(
             inputFieldValue = inputFieldValue.copy(selection = androidx.compose.ui.text.TextRange(inputFieldValue.text.length))
         }
     }
-    androidx.compose.runtime.LaunchedEffect(inputText) {
-        if (inputFieldValue.text != inputText) {
+    // Subscribe once per VM, not once per keystroke. Ignore local echoes and stale
+    // drafts; only an actual external edit may reset IME selection/composition.
+    androidx.compose.runtime.LaunchedEffect(viewModel) {
+        viewModel.inputText.collect { latest ->
+            if (latest != viewModel.inputText.value || inputFieldValue.text == latest) return@collect
+            val inputText = latest
             // [T-android-slash-menu-align-ios-prepend] Honor a one-shot caret
             // override from the slash flow (prepend "/ " → caret 1; insert
             // "/<skill> " → caret after the prefix). Read-and-clear so it
@@ -1049,6 +1053,9 @@ fun ChatScreen(
     var showChatMenu by remember { mutableStateOf(false) }
     var showCorePicker by remember(viewModel) { mutableStateOf(false) }
     if (showCorePicker) CorePicker(viewModel) { showCorePicker = false }
+    var showGoal by remember(viewModel) { mutableStateOf(false) }
+    if (showGoal) GoalSheet(viewModel) { showGoal = false }
+    TaskRecoveryDialog(viewModel)
     // [T-speed-tier] The "Speed ›" submenu, opened from the chat menu.
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showSkillsSheet by remember { mutableStateOf(false) }
@@ -3139,7 +3146,7 @@ fun ChatScreen(
             remember(sessionId) { com.openminis.app.ui.floating.FloatingObstacleRegistry() },
     ) {
     Scaffold(
-        containerColor = ChatColors.background,
+        containerColor = if (ChatColors.isDark) ChatColors.background else Color(0xFFF7F7F7),
         contentWindowInsets = WindowInsets(0),
         // The app bar keeps its old indentation to keep this diff small.
         // [FEAT-261115-11] A Column so a registered top banner sits under the
@@ -3617,6 +3624,10 @@ fun ChatScreen(
                                 leadingIcon = {
                                     MenuItemIcon(MenuSymbols.EditSquare)
                                 },
+                            )
+                            if (!viewModel.isHelper) DropdownMenuItem(
+                                text = { Text("目标模式") },
+                                onClick = { showChatMenu = false; showGoal = true },
                             )
                             val selectedCore by viewModel.chatCore.collectAsState()
                             DropdownMenuItem(
@@ -4309,6 +4320,7 @@ fun ChatScreen(
                     var frozenRows: List<FlatChatItem> = emptyList()
                     var frozenKeys: Set<String> = emptySet()
                     var frozenSplitIdx = -1
+                    val liveSplit = LiveMarkdownSplit()
                     var streamWasActive = false
                     // [T-android-stream-pipeline-incremental] Flush the perf
                     // turn when this effect is CANCELLED mid-turn: the
@@ -4452,7 +4464,7 @@ fun ChatScreen(
                             } else {
                                 withContext(Dispatchers.Default) {
                                     val merged = mergeStreamingOverlay(msgs, stream)
-                                    buildFlatChatItems(merged, null, fromIndex = splitIdx, seedKeys = frozenKeys, liveMessageIds = liveIds)
+                                    buildFlatChatItems(merged, null, fromIndex = splitIdx, liveSplit = liveSplit, seedKeys = frozenKeys, liveMessageIds = liveIds)
                                 }
                             }
                             val builtRows = if (liveRows.isEmpty()) frozenRows else frozenRows + liveRows
@@ -5669,7 +5681,7 @@ fun ChatScreen(
                 // Under reverseLayout "forward" is toward older messages, the visual top.
                 ChatTopBarScrim(
                     padding.calculateTopPadding(),
-                    ChatColors.background,
+                    if (ChatColors.isDark) ChatColors.background else Color(0xFFF7F7F7),
                     ChatColors.separator.copy(alpha = ChatColors.separator.alpha * CHAT_BAR_HAIRLINE_STRENGTH),
                     chatBackdrop,
                 ) {
@@ -5985,7 +5997,7 @@ fun ChatScreen(
                         // reads as "jump to a top anchor" for the turn-walk, and
                         // keeps this button distinct from the down chevron.
                         icon = Icons.Default.VerticalAlignTop,
-                        contentDescription = "Scroll to previous message",
+                        contentDescription = androidx.compose.ui.res.stringResource(com.openminis.app.R.string.chat_prior_prompt_58),
                         onClick = {
                             // [T-android-updown-fab-asymmetry] Arm the same flag a
                             // finger-drag would. The down-button is gated on
@@ -6015,7 +6027,7 @@ fun ChatScreen(
                     ChatGlassCircleButton(
                         backdrop = chatBackdrop,
                         icon = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Scroll to bottom",
+                        contentDescription = androidx.compose.ui.res.stringResource(com.openminis.app.R.string.chat_to_latest_58),
                         onClick = {
                             // [T-android-scroll-fab-down-stuck] Clear the
                             // scrolled-away intent SYNCHRONOUSLY on tap — that
@@ -6189,9 +6201,10 @@ fun ChatScreen(
                 // instead of pushing them up. Anchored above the composer via
                 // PopupProperties so its bottom edge sits just above this Column.
                 // Tap-outside dismisses via dismissOnClickOutside.
+                TaskStrip(viewModel) { showGoal = true }
                 val showSlashMenu by viewModel.showSlashMenu.collectAsState()
-                val filteredSlashCommands = remember(
-                    showSlashMenu,
+                val filteredSlashCommands = if (!showSlashMenu) emptyList() else remember(
+                    viewModel,
                     viewModel.slashFilter.collectAsState().value,
                     viewModel.memoryEnabled.collectAsState().value,
                     viewModel.thinkingLevel.collectAsState().value,
@@ -6738,6 +6751,11 @@ fun ChatScreen(
                         }
                     },
                 ) {
+                val recSttState by com.openminis.app.speech.SpeechRecognitionManager
+                    .state.collectAsState()
+                val recIsRecording = recSttState == com.openminis.app.speech.RecognitionState.RECORDING ||
+                    recSttState == com.openminis.app.speech.RecognitionState.STARTING ||
+                    recSttState == com.openminis.app.speech.RecognitionState.FINISHING
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -6759,9 +6777,8 @@ fun ChatScreen(
                                     }
                             } else Modifier,
                         )
-                        // [UI-261101-14] Glass, as iOS's ComposerSurface: no hand-drawn
-                        // shadows, the rim lifts it.
-                        .chatGlass(chatBackdrop, RoundedCornerShape(20.dp), GLASS_COMPOSER)
+                        // Paint-only finish: keep keyboard, swipe and all button bounds intact.
+                        .then(ChatFinish.surface(chatBackdrop, inputFocused, recIsRecording))
                         // [T-android-context-usage-hint] Ambient inner glow
                         // along the card's inside edge once the context window
                         // is under pressure. Applied to the composer CARD (not
@@ -6769,7 +6786,7 @@ fun ChatScreen(
                         // glowing, and drawn as a paint pass only — no layout,
                         // no touch interception, so the caret, the +/mic/send
                         // buttons and every hit target are untouched. The
-                        // radius matches the card's own 20.dp corner above.
+                        // radius matches the composer shape above.
                         //
                         // Reads `contextUsage`, which refreshes on every usage
                         // chunk, so the colour tracks pressure live rather
@@ -6778,7 +6795,7 @@ fun ChatScreen(
                         // crossfade honours it.
                         .contextUsageGlow(
                             tier = contextUsage?.tier ?: ContextUsage.Tier.NORMAL,
-                            cornerRadius = 20.dp,
+                            cornerRadius = ChatFinish.radius,
                             animate = !animationsDisabled(context),
                         )
                         .padding(top = if (attachments.isNotEmpty()) 8.dp else 4.dp),
@@ -7069,11 +7086,6 @@ fun ChatScreen(
                     // text is already delta-appended into `inputText` by the
                     // mic button's callback, so when recording ends the field
                     // shows the full recognized string automatically.
-                    val recSttState by com.openminis.app.speech.SpeechRecognitionManager
-                        .state.collectAsState()
-                    val recIsRecording = recSttState == com.openminis.app.speech.RecognitionState.RECORDING ||
-                        recSttState == com.openminis.app.speech.RecognitionState.STARTING ||
-                        recSttState == com.openminis.app.speech.RecognitionState.FINISHING
                     // [T-android-voice-panel] Inline voice mode replaces the text
                     // field with the panel (mirrors iOS inputFieldOrWaveform →
                     // InlineVoiceInputView). The legacy in-composer waveform
@@ -7268,8 +7280,9 @@ fun ChatScreen(
                         // so an ar/fa caret starts on the right.
                         val composerAppRtl = com.openminis.app.i18n.appLanguageIsRtl()
                         val mergedTextStyle = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 16.5.sp * chatInputFontScale,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 16.sp * chatInputFontScale,
+                            lineHeight = 22.sp * chatInputFontScale,
+                            color = ChatFinish.ink(),
                             textDirection = com.openminis.app.i18n.ContentDirection.fieldDirection(composerAppRtl),
                             textAlign = TextAlign.Start,
                         )
@@ -7301,6 +7314,7 @@ fun ChatScreen(
                             // [T-voice-send-waits-for-asr] Same gate as the
                             // button: finish owed voice text first.
                             if (deferSendUntilVoiceFinished()) return@handler true
+                            val inputText = viewModel.inputText.value
                             if (inputText.isBlank() && attachments.isEmpty()) return@handler false
                             // Intercept slash commands so "/compact" et al.
                             // run locally instead of being sent as a chat
@@ -7341,7 +7355,7 @@ fun ChatScreen(
                                 // voice/Pinyin IMEs replay their pending candidate through
                                 // onValueChange after we cleared inputText.
                                 val now = System.currentTimeMillis()
-                                if (now - lastSendTimeMs < 300L && tfv.text.isNotEmpty()) {
+                                if (!hasHardwareKeyboard && now - lastSendTimeMs in 0L..299L && tfv.text.isNotEmpty()) {
                                     return@BasicTextField
                                 }
                                 // [T-android-voice-correction] Capability #3:
@@ -7385,20 +7399,8 @@ fun ChatScreen(
                                 if (sendOnEnter && !showMentionMenu) {
                                     val oldText = inputFieldValue.text
                                     val newText = tfv.text
-                                    val addedNewline = newText.length == oldText.length + 1 &&
-                                        newText.count { it == '\n' } == oldText.count { it == '\n' } + 1
-                                    if (addedNewline) {
-                                        val caret = tfv.selection.end
-                                        // The inserted char sits just before the
-                                        // caret; confirm it is the newline so we
-                                        // don't misfire on an unrelated 1-char edit
-                                        // that happens to keep newline parity.
-                                        if (caret in 1..newText.length &&
-                                            newText[caret - 1] == '\n'
-                                        ) {
-                                            performEnterSend()
-                                            return@BasicTextField
-                                        }
+                                    if (ChatPacing.insertedEnter(oldText,newText,tfv.selection.end)) {
+                                        if (performEnterSend()) return@BasicTextField
                                     }
                                 }
                                 // [T-android-paste-placeholder] Fold a large
@@ -7449,7 +7451,7 @@ fun ChatScreen(
                                     stash = stashPaste,
                                 )
                                 inputFieldValue = value
-                                if (inputText != value.text) {
+                                if (viewModel.inputText.value != value.text) {
                                     viewModel.setInputText(value.text)
                                     viewModel.updateSlashMenuState(value.text)
                                 }
@@ -7633,7 +7635,7 @@ fun ChatScreen(
                                     }
                                 },
                             textStyle = mergedTextStyle,
-                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(ChatFinish.accent()),
                             maxLines = 6,
                             // [T-android-enter-to-send-broken] When the
                             // user has Return-Key=Send turned on, ask the
@@ -7724,15 +7726,15 @@ fun ChatScreen(
                                                 UsageHintPageText(
                                                     hint = shownHint,
                                                     page = shownHint.pages().getOrElse((-1 - key) % 2) { UsageHintPage.CONTEXT },
-                                                    fontSize = 16.5.sp * chatInputFontScale,
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                                    fontSize = 16.sp * chatInputFontScale,
+                                                    color = ChatFinish.hint(),
                                                 )
                                             } else if (poolPage != null && contextUsageHint != null) {
                                                 UsageHintPageText(
                                                     hint = contextUsageHint!!,
                                                     page = poolPage,
-                                                    fontSize = 16.5.sp * chatInputFontScale,
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                                    fontSize = 16.sp * chatInputFontScale,
+                                                    color = ChatFinish.hint(),
                                                 )
                                             } else {
                                                 Text(
@@ -7740,9 +7742,9 @@ fun ChatScreen(
                                                         ComposerPlaceholderPool.textIndex(key),
                                                         soulName.name,
                                                     ),
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                        .copy(alpha = 0.25f),
-                                                    fontSize = 16.5.sp * chatInputFontScale,
+                                                    color = ChatFinish.hint(),
+                                                    lineHeight = 22.sp * chatInputFontScale,
+                                                    fontSize = 16.sp * chatInputFontScale,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
@@ -7916,8 +7918,7 @@ fun ChatScreen(
                             Box(
                                 modifier = Modifier
                                     .size(38.dp)
-                                    .background(ChatColors.inputIconBg, CircleShape)
-                                    .border(0.5.dp, ChatColors.inputIconBorder, CircleShape)
+                                    .background(ChatFinish.controlFill(), CircleShape)
                                     .clip(CircleShape)
                                     .clickable { showLangSheet = true },
                                 contentAlignment = Alignment.Center,
@@ -8316,7 +8317,7 @@ fun ChatScreen(
                                     // the list to index 0 with a 100ms
                                     // re-pin to catch the late-mounting
                                     // "thinking" indicator.
-                                    performSendOrEnqueue(inputText)
+                                    performSendOrEnqueue(viewModel.inputText.value)
                                 },
                             )
                         }

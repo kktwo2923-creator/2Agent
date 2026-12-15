@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,13 +51,24 @@ fun TokenUsageSheet(
     viewModel: ChatViewModel,
     onDismiss: () -> Unit,
 ) {
-    var stats by remember { mutableStateOf<ChatViewModel.SessionTokenStats?>(null) }
+    var stats by remember(viewModel) { mutableStateOf<ChatViewModel.SessionTokenStats?>(null) }
+    var failed by remember(viewModel) { mutableStateOf(false) }
+    var refresh by remember(viewModel) { mutableStateOf(0) }
+    val active by viewModel.isStreaming.collectAsState()
     val contextWindow = remember { viewModel.currentModelContextWindow }
     val maxOutput = remember { viewModel.currentModelMaxOutputTokens }
     val thinking = remember { viewModel.thinkingInfo() }
 
-    LaunchedEffect(Unit) {
-        stats = viewModel.loadSessionTokenStats()
+    // Reload only on open, explicit retry or a stream boundary, never once per token.
+    LaunchedEffect(viewModel, active, refresh) {
+        failed = false
+        try {
+            stats = viewModel.loadSessionTokenStats()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
     }
 
     StandardChatSheet(
@@ -76,6 +88,30 @@ fun TokenUsageSheet(
                 .padding(bottom = 24.dp),
         ) {
             val s = stats
+            if (failed) {
+                androidx.compose.material3.TextButton(onClick = { refresh++ }) {
+                    Text(stringResource(R.string.usage_retry_58))
+                }
+                return@Column
+            }
+            if (s == null) {
+                androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
+                return@Column
+            }
+            androidx.compose.material3.Text(
+                stringResource(R.string.usage_recent_note_58),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            StatSection(stringResource(R.string.usage_recent_58), listOf(
+                stringResource(R.string.token_usage_cache_hit_rate) to (s.recentCachePercent?.let {
+                    String.format(java.util.Locale.US, "%.1f%%", it)
+                } ?: "—"),
+                stringResource(R.string.token_usage_output_speed) to (s.recentSpeed?.let {
+                    String.format(java.util.Locale.US, "%.1f tok/s", it)
+                } ?: "—"),
+            ))
             val onText = stringResource(R.string.common_on)
             val offText = stringResource(R.string.common_off)
             val yesText = stringResource(R.string.common_yes)
@@ -166,9 +202,8 @@ private fun StatSection(title: String, rows: List<Pair<String, String>>) {
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(text = label, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
+                Text(text = label, modifier = Modifier.weight(1f), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(modifier = Modifier.width(12.dp))
-                Spacer(modifier = Modifier.weight(1f))
                 Text(
                     text = value,
                     fontSize = 14.sp,

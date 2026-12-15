@@ -4,13 +4,17 @@
 
 <h1 align="center">2Agent</h1>
 
+> [下载 1.16.8（58）· Android ARM64](https://github.com/kktwo2923-creator/2Agent/releases/tag/v1.16.8) · [升级说明与已知问题](docs/RELEASE-58.md) · [扩展中心](docs/EXTENSIONS.md) · [三核心](docs/CORE-PROFILES.md)
+>
+> 使用测试签名，应用 ID 为 `com.ktwo.a2agent`。可覆盖同签名的 57；与 54 独立安装，不自动迁移旧版数据。请先备份，勿卸载旧版。
+
 <p align="center">在同一个 Android 对话中切换 Minis、FreeHand 和 Pi，继续使用原来的模型、记录和工作目录。</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-2758D9.svg" alt="GPL v3"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-218862.svg" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-374151.svg" alt="arm64-v8a">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.16.4%20(54)-6254DD.svg" alt="1.16.4 (54)"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.16.8%20(58)-6254DD.svg" alt="1.16.8 (58)"></a>
 </p>
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="BUILDING.md">源码构建</a> · <a href="CHANGELOG.md">更新记录</a> · <a href="SECURITY.md">安全说明</a></p>
@@ -29,7 +33,7 @@
 
 ## 快速开始
 
-1. 使用 **ARM64、Android 8.0（API 26）或更高版本** 的设备。按 [构建指南](BUILDING.md) 生成并安装 APK，应用 ID 为 `top.ktwo.twoagent.tricore`。
+1. 使用 **ARM64、Android 8.0（API 26）或更高版本** 的设备。按 [构建指南](BUILDING.md) 生成并安装 APK，应用 ID 为 `com.ktwo.a2agent`。
 2. 在设置中添加模型服务商，选择模型，先用默认的 Minis 核心发送消息。
 3. 如需运行命令、交互终端或外部核心，准备支持 `su` 和私有挂载的 Root 环境。在 **设置 → 存储 → 手机工作目录** 中检测运行环境。
 4. 打开聊天右上角 **⋮ → 核心与运行环境**，点击 **自检双核心**。测试使用本地模拟回复，不请求在线模型。等待当前任务结束后，选择要使用的核心并点击 **应用**。

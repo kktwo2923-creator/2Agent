@@ -9,7 +9,7 @@ import org.json.JSONObject
 internal class AgentToolSets {
     private data class Gates(
         val images: Boolean, val memory: Boolean, val helper: Boolean, val delegate: Boolean,
-        val browser: Boolean, val roster: List<String>, val ask: Boolean,
+        val browser: Boolean, val roster: List<String>, val ask: Boolean, val contextTool: AgentToolDefinition?, val goalTool: AgentToolDefinition?,
     )
 
     private var last: Pair<Gates, BuiltIns>? = null
@@ -18,8 +18,9 @@ internal class AgentToolSets {
     fun resolve(
         images: Boolean, memoryEnabled: Boolean, isHelper: Boolean, delegateEnabled: Boolean,
         browserEnabled: Boolean, rosterNames: List<String>, userAskExposed: Boolean,
+        contextTool: AgentToolDefinition? = null, goalTool: AgentToolDefinition? = null,
     ): List<AgentToolDefinition> {
-        val gates = Gates(images, memoryEnabled, isHelper, delegateEnabled, browserEnabled, rosterNames, userAskExposed)
+        val gates = Gates(images, memoryEnabled, isHelper, delegateEnabled, browserEnabled, rosterNames, userAskExposed, contextTool.takeUnless { isHelper }, goalTool.takeUnless { isHelper })
         last?.let { if (it.first == gates) return it.second }
         val frozen = gates.copy(roster = rosterNames.toList())
         val definitions = AgentTools.makeAgentTools(
@@ -27,7 +28,8 @@ internal class AgentToolSets {
             delegateEnabled = delegateEnabled, browserEnabled = browserEnabled,
             rosterNames = frozen.roster, userAskExposed = userAskExposed,
         ).map { it.forPhone() }
-        return BuiltIns(definitions).also { last = frozen to it }
+        val active = frozen.contextTool?.let { definitions + it } ?: definitions
+        return BuiltIns(frozen.goalTool?.let { active + it } ?: active).also { last = frozen to it }
     }
 }
 

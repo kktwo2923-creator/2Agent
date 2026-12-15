@@ -14,6 +14,27 @@ import java.util.UUID
 
 class ChatRepository(internal val dao: ChatDao) {
 
+    // Requires AppDatabase.chatDao(). Call from outside other transactions.
+    // Await each call before advancing the live turn or executing a tool; the
+    // caller owns generation checks. Only supply small JSON metadata (goal,
+    // operation states and row references), never messages, tool I/O or secrets.
+    // Failure, including a missing session on write, throws. No background saves.
+    private val recovery get() = (dao as com.openminis.app.data.db.RecoveryChatDao).recovery
+
+    internal suspend fun saveRecovery(sid: String, value: String) = recovery.save(sid, value)
+    internal suspend fun loadRecovery(sid: String): String? = recovery.load(sid)
+    internal suspend fun clearRecovery(sid: String) = recovery.clear(sid)
+
+    // Pass null only for the first nonblank delta snapshot, then the returned
+    // row id and the cumulative text of this call (not earlier messages).
+    internal suspend fun saveRecoveryText(sid: String, rowId: String?, text: String): String =
+        recovery.text(sid, rowId, text)
+
+    // Seals that same assistant row once. Never fall back to appending on error.
+    internal suspend fun finalizeRecoveryText(
+        sid: String, rowId: String, partsJson: String, tokenUsage: String?, reasoning: String?,
+    ): MessageEntity = recovery.finish(sid, rowId, partsJson, tokenUsage, reasoning)
+
     fun observeSessions(): Flow<List<ChatSessionEntity>> = dao.observeSessions()
 
     suspend fun createSession(

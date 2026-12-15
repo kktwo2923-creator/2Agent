@@ -280,15 +280,7 @@ const val PASTE_AS_FILE_THRESHOLD = 15_000
  *   English-dominant → more than 1000 whitespace-separated words
  *   otherwise (CJK / mixed) → more than 1200 characters
  */
-fun isLongPastedText(inserted: String): Boolean {
-    val asciiLetters = inserted.count { it in 'A'..'Z' || it in 'a'..'z' }
-    val englishDominant = asciiLetters > inserted.length / 2
-    return if (englishDominant) {
-        inserted.split(' ', '\n', '\t', '\r').count { it.isNotEmpty() } > 1000
-    } else {
-        inserted.length > 1200
-    }
-}
+fun isLongPastedText(inserted: String): Boolean = ChatPacing.longPaste(inserted)
 
 /**
  * [T-android-paste-placeholder] If [new] differs from [old] by one large
@@ -322,10 +314,7 @@ fun foldLongPasteIfNeeded(
 ): TextFieldValue {
     val oldText = old.text
     val newText = new.text
-    val delta = newText.length - oldText.length
-    // Cheap gate first: a deletion or a small edit can never be a long paste,
-    // and this is the branch nearly every keystroke takes.
-    if (delta <= 0) return new
+    if (ChatPacing.noFold(oldText, newText)) return new
 
     var prefix = 0
     val maxPrefix = minOf(oldText.length, newText.length)
@@ -340,7 +329,7 @@ fun foldLongPasteIfNeeded(
 
     val insertedStart = prefix
     val insertedEnd = newText.length - suffix
-    if (insertedEnd <= insertedStart) return new
+    if (insertedEnd - insertedStart <= 1200) return new
     val inserted = newText.substring(insertedStart, insertedEnd)
     if (!isLongPastedText(inserted)) return new
 

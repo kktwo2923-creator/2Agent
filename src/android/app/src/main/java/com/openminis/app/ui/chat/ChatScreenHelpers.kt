@@ -362,21 +362,15 @@ internal fun captureSelectionReplacement(
     val oldText = previous.text
     if (start < 0 || end > oldText.length || start >= end) return
 
-    val replaced = oldText.substring(start, end)
-    if (replaced.isBlank()) return
-
-    // The unchanged prefix/suffix around the selection must still match, which
-    // confirms this edit replaced exactly that span rather than something else.
-    val prefix = oldText.substring(0, start)
-    val suffix = oldText.substring(end)
     val newText = next.text
-    if (!newText.startsWith(prefix) || !newText.endsWith(suffix)) return
-
-    val insertedEnd = newText.length - suffix.length
-    if (insertedEnd < prefix.length) return
-    val inserted = newText.substring(prefix.length, insertedEnd)
-    // An empty replacement is a deletion — it carries no "should have been"
-    // information, so there is nothing to learn from it.
+    if (newText == oldText) return
+    val suffixLength = oldText.length - end
+    val insertedEnd = newText.length - suffixLength
+    if (insertedEnd <= start || !newText.regionMatches(0,oldText,0,start) ||
+        !newText.regionMatches(insertedEnd,oldText,end,suffixLength)) return
+    val replaced = oldText.substring(start,end)
+    if (replaced.isBlank()) return
+    val inserted = newText.substring(start,insertedEnd)
     if (inserted.isBlank() || inserted == replaced) return
 
     com.openminis.app.speech.correction.VoiceCorrection.captureTextInputEdit(

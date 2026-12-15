@@ -79,6 +79,23 @@ import kotlinx.coroutines.yield
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
+/** Preserve lowercase() substring matching and stable ordering, including Unicode case expansion.
+ * Only fold each title once, and don't construct descriptions/icons for rejected rows. */
+internal inline fun <T, R> List<T>.mapSlashMatches(
+    lowercaseFilter: String,
+    title: (T) -> String,
+    row: (T) -> R,
+): List<R> {
+    if (isEmpty()) return emptyList()
+    val matches = ArrayList<Pair<String, T>>()
+    for (item in this) {
+        val key = title(item).lowercase()
+        if (lowercaseFilter.isEmpty() || key.contains(lowercaseFilter)) matches.add(key to item)
+    }
+    matches.sortBy { it.first }
+    return matches.map { row(it.second) }
+}
+
 /** Filter available commands by current filter text, with dynamic
  *  localized subtitles. Subtitles read strings.xml via the injected
  *  Context so the panel respects system locale (T241).
@@ -102,7 +119,8 @@ import java.io.ByteArrayOutputStream
  */
 internal fun ChatViewModel.filteredSlashCommands(): List<SlashCommand> {
     val filter = _slashFilter.value.lowercase()
-    val base = availableSlashCommands.map { cmd ->
+    val base = availableSlashCommands.mapNotNull { cmd ->
+        if (filter.isNotEmpty() && !cmd.title.lowercase().contains(filter)) return@mapNotNull null
         when (cmd.id) {
             "compact" -> cmd.copy(
                 subtitle = context.getString(R.string.slash_compact_subtitle),
@@ -130,10 +148,8 @@ internal fun ChatViewModel.filteredSlashCommands(): List<SlashCommand> {
         }
     }
     val sid = activeSessionId
-    val skillRows: List<SlashCommand> = skillRepository?.skills?.value
-        ?.filter { skillRepository.isEnabledForSession(it.id, sid) }
-        ?.sortedBy { it.name.lowercase() }
-        ?.map { skill ->
+    val skillRows: List<SlashCommand> = skillRepository?.enabledForSession(sid)
+        ?.mapSlashMatches(filter, { it.name }) { skill ->
             val trimmed = skill.description.trim()
             val sub = if (trimmed.isNotEmpty()) trimmed else "Skill · v${skill.version}"
             SlashCommand(
@@ -149,10 +165,8 @@ internal fun ChatViewModel.filteredSlashCommands(): List<SlashCommand> {
     // All servers enabled for this session are shown (not just the Top-20
     // disclosed in the system prompt). Tapping fills the composer with the
     // server name; discovery/call happens model-side via minis-mcp-cli.
-    val mcpRows: List<SlashCommand> = mcpRepository?.servers?.value
-        ?.filter { mcpRepository.isEnabledForSession(it.id, sid) }
-        ?.sortedBy { it.id.lowercase() }
-        ?.map { server ->
+    val mcpRows: List<SlashCommand> = mcpRepository?.enabledForSession(sid)
+        ?.mapSlashMatches(filter, { it.id }) { server ->
             val note = server.note?.trim().orEmpty()
             val sub = if (note.isNotEmpty()) "[mcp] $note" else "[mcp] ${server.transportSummary}"
             SlashCommand(
@@ -163,8 +177,18 @@ internal fun ChatViewModel.filteredSlashCommands(): List<SlashCommand> {
                 isMcp = true,
             )
         } ?: emptyList()
-    val all = base + skillRows + mcpRows
-    return if (filter.isEmpty()) all else all.filter { it.title.lowercase().contains(filter) }
+    return buildList(base.size + skillRows.size + mcpRows.size) {
+        addAll(base)
+        addAll(skillRows)
+        addAll(mcpRows)
+    }
+}
+
+/** Called only after checking the leading slash. Don't copy the preserved draft on each key. */
+internal fun slashTokenOverInput(text: String): String {
+    var end = 1
+    while (end < text.length && !text[end].isWhitespace()) end++
+    return text.substring(1, end)
 }
 
 /**
@@ -191,9 +215,7 @@ internal fun ChatViewModel.updateSlashMenuState(text: String) {
             _slashMenuSelectedIndex.value = -1
             return
         }
-        val afterSlash = text.drop(1)
-        val end = afterSlash.indexOfFirst { it.isWhitespace() }.let { if (it < 0) afterSlash.length else it }
-        _slashFilter.value = afterSlash.substring(0, end)
+        _slashFilter.value = slashTokenOverInput(text)
         _showSlashMenu.value = true
         _slashMenuSelectedIndex.value = -1
         return
@@ -201,7 +223,7 @@ internal fun ChatViewModel.updateSlashMenuState(text: String) {
     // Typed-"/" path (no saved original): the whole input is the slash
     // query. Accept full-width "／" (U+FF0F) too — see tryExecuteInputAsSlashCommand.
     val starts = text.startsWith("/") || text.startsWith("／")
-    if (starts && !text.contains("\n") && text.length < 30) {
+    if (starts && text.length < 30 && !text.contains('\n')) {
         _showSlashMenu.value = true
         _slashFilter.value = text.drop(1)
         _slashMenuSelectedIndex.value = -1
@@ -217,7 +239,6 @@ internal fun ChatViewModel.updateSlashMenuState(text: String) {
  * Returns the (possibly updated) input text.
  */
 internal fun ChatViewModel.showSlashMenuOverInput(currentInput: String): String {
-    val trimmed = currentInput.trim()
     // [T-android-slash-menu-align-ios-prepend] Boundary: the composer text
     // already starts with "/" (the user hand-typed a slash command). Don't
     // prepend another "/ " (which would make "/ /foo") — treat it exactly
@@ -228,7 +249,7 @@ internal fun ChatViewModel.showSlashMenuOverInput(currentInput: String): String 
         updateSlashMenuState(currentInput)
         return currentInput
     }
-    return if (trimmed.isEmpty()) {
+    return if (currentInput.isBlank()) {
         // Empty composer: behave like typing "/" — the input becomes the
         // slash query itself, so we're NOT "over content" (no saved text).
         savedInputBeforeSlash = null

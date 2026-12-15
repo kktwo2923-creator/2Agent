@@ -28,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -1346,6 +1347,66 @@ class OpenAIProvider private constructor(
         ).failOnSilentEmptyCompletion(name)
     }
 
+    /** Managed calls never throw the four legacy protocol-correction retry signals.
+     * Keep known compatibility decisions but never rebuild the payload on a dial retry. */
+    private suspend fun controlledStream(
+        recovery: com.openminis.app.network.RecoveryContext,
+        messages: List<LLMMessage>, systemPrompt: String?, maxTokens: Int, temperature: Double?,
+        imageParts: List<LLMMessage.ImagePart>, tools: List<AgentToolDefinition>, thinkingLevel: ThinkingLevel,
+        emit: suspend (LLMStreamChunk) -> Unit,
+    ) {
+        recovery.begin()
+        val chat = usesChatCompletionsAPI
+        val body = if (chat) {
+            buildRequestBody(messages, systemPrompt, maxTokens, true, temperature, imageParts, tools, thinkingLevel, quiet = true)
+        } else {
+            buildResponsesAPIBody(messages, systemPrompt, maxTokens, true, imageParts, tools, thinkingLevel, quiet = true)
+        }
+        if (ServiceTierFallback.routeAllowed(isCodexOAuth, isAzure, basePath)) {
+            ServiceTierFallback.applyTo(body, ServiceTierFallback.key(basePath, model.id))
+        }
+        EffortRejectionMemory.applyTo(body, EffortRejectionMemory.key(basePath, model.id))
+        val snapshot = buildRequest(
+            body.toString(), codexRoutingHint(body.optString("model"), body.optString("service_tier")),
+            promptCacheKey = body.optString("prompt_cache_key"), responsesApi = !chat,
+        )
+        val first = com.openminis.app.provider.ResponseIdleTimeoutSetting.firstAnswerWaitSeconds(
+            responseIdleTimeoutSec, expectedPromptTokens,
+        ) * 1000L
+        val readSec = com.openminis.app.provider.ResponseIdleTimeoutSetting.readTimeoutSeconds(responseIdleTimeoutSec)
+        com.openminis.app.network.RecoveryTransport(
+            recovery, client = {
+                // The getter re-applies NetworkHttp.client(netTag, baseClient) on each attempt.
+                val routed = client
+                if (readSec == null) routed else routed.newBuilder().readTimeout(readSec.toLong(), TimeUnit.SECONDS).build()
+            }, firstMs = first, idleMs = responseIdleTimeoutSec.coerceAtLeast(1) * 1000L, uploadMs = STREAM_UPLOAD_CAP_MS,
+        ).run(snapshot) { response, attempt ->
+            if (isCodexOAuth) com.openminis.app.quota.QuotaObservationSink.recordCodexResponse(quotaInstanceId, response.headers)
+            if (!response.isSuccessful) {
+                recovery.record(com.openminis.app.network.RecoveryContext.Stage.HTTP_REJECTED)
+                val code = response.code
+                throw when (code) {
+                    401, 403 -> LLMError.InvalidApiKey()
+                    429 -> LLMError.RateLimited.fromResponse(response.header("Retry-After"), "").also {
+                        recovery.rejected429(it.retryAfterSec)
+                    }
+                    400, 413, 422 -> {
+                        val overflow = com.openminis.app.data.ContextOverflowGuard.isContextOverflow(
+                            code, response.peekBody(64 * 1024L).string(),
+                        )
+                        LLMError.ProviderError(if (overflow) "context_length_exceeded" else "HTTP $code", httpStatus = code)
+                    }
+                    else -> recovery.failure(com.openminis.app.network.RecoveryContext.UNKNOWN)
+                }
+            }
+            val reader = BufferedReader(InputStreamReader(requireNotNull(response.body).byteStream(), Charsets.UTF_8.newDecoder()))
+            com.openminis.app.network.RecoveryStream(
+                chat, tools, recovery, attempt,
+                usage = { if (chat) parseChatCompletionsUsage(it) else parseResponsesAPIUsage(it) }, send = emit,
+            ).read(reader)
+        }
+    }
+
     private fun rawStreamMessage(
         messages: List<LLMMessage>,
         systemPrompt: String?,
@@ -1356,6 +1417,31 @@ class OpenAIProvider private constructor(
         thinkingLevel: ThinkingLevel,
         codexTopLevel: String? = null,
     ): Flow<LLMStreamChunk> = callbackFlow {
+        // A VM-issued context is the sole opt-in. Keep image generation, passthrough
+        // and other callers on their existing implementation, including its diagnostics.
+        val recovery = kotlinx.coroutines.currentCoroutineContext()[com.openminis.app.network.RecoveryContext]
+        if (recovery != null && !isCodexImageModel && codexTopLevel == null &&
+            absoluteEndpointOverride == null && chatExtraBody.isEmpty() && chatExtraHeaders.isEmpty()
+        ) {
+            try {
+                controlledStream(recovery, messages, systemPrompt, maxTokens, temperature, imageParts, tools, thinkingLevel) { send(it) }
+                channel.close()
+            } catch (e: CancellationException) {
+                recovery.record(com.openminis.app.network.RecoveryContext.Stage.CANCELLED)
+                throw e
+            } catch (e: Exception) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                // Close with cause instead of cancelling the channel: retain delivered text.
+                val error = when {
+                    recovery.manualReason != null -> recovery.failure(recovery.manualReason!!)
+                    e is LLMError.InvalidApiKey -> LLMError.InvalidApiKey()
+                    e is LLMError.RateLimited || e is LLMError.ProviderError -> e
+                    else -> recovery.failure(if (recovery.definitelyUnsent) "请求无法建立，请检查网络和模型设置。" else "请求可能已送达，重发可能重复计费。")
+                }
+                channel.close(error)
+            }
+            return@callbackFlow
+        }
         // [FIX-261114-46] Decided once per attempt: the body, the URL and the
         // stream parser must agree, and what the endpoint taught about this
         // model can change while the request is in flight.
@@ -2911,6 +2997,7 @@ class OpenAIProvider private constructor(
         imageParts: List<LLMMessage.ImagePart>,
         tools: List<AgentToolDefinition> = emptyList(),
         thinkingLevel: ThinkingLevel = ThinkingLevel.OFF,
+        quiet: Boolean = false,
     ): JSONObject {
         // T264: cross-provider image sanitization, mirrors iOS
         // OpenAIAgentProvider.swift:744-768 / 900-918. When the target model
@@ -2964,7 +3051,7 @@ class OpenAIProvider private constructor(
         // ported, so an enabled thinking level still put `reasoning_effort` on
         // the wire to api.mistral.ai.
         if (!isMistral) {
-            injectThinkingParams(body, thinkingLevel, maxTokens)
+            injectThinkingParams(body, thinkingLevel, maxTokens, quiet)
         }
 
         // [OpenMinis#191] Opt this request into Anthropic prompt caching.
@@ -3764,7 +3851,7 @@ class OpenAIProvider private constructor(
      * PHASE 1 SCOPE: OpenAI-compatible endpoints only. Gemini and Anthropic keep their
      * own emitters and are not routed through the resolver yet.
      */
-    private fun injectThinkingParams(body: JSONObject, level: ThinkingLevel, maxTokens: Int) {
+    private fun injectThinkingParams(body: JSONObject, level: ThinkingLevel, maxTokens: Int, quiet: Boolean) {
         // [T-android-thinking-level-arch] `level` is already clamped to the model ceiling
         // by LLMProvider.streamMessage/sendMessage — do NOT re-clamp here.
         val ctx = ThinkingResolveContext(
@@ -3786,6 +3873,7 @@ class OpenAIProvider private constructor(
             offEffort = explicitOffEffort(),
         )
         val trace = ThinkingRuleResolver.apply(body, ctx)
+        if (quiet) return
         // [T-thinking-rules-observability] Design §8 / GH OpenMinis#100: which rule
         // actually won must be inspectable, or a rule layer just replaces one hidden
         // variable with a more complicated one. minis-config exposure is Phase 2.
@@ -4109,6 +4197,7 @@ class OpenAIProvider private constructor(
         imageParts: List<LLMMessage.ImagePart> = emptyList(),
         tools: List<AgentToolDefinition> = emptyList(),
         thinkingLevel: ThinkingLevel = ThinkingLevel.OFF,
+        quiet: Boolean = false,
     ): JSONObject {
         // T264: same vision-capability gate as buildRequestBody. Responses API
         // path (Codex OAuth) is currently always wired to a vision-capable
@@ -4284,7 +4373,7 @@ class OpenAIProvider private constructor(
         }
         // [T-android-ultrafast-align] Say so when Ultrafast was chosen but is not
         // what this model / account supports (iOS ultrafastUnsupportedNote).
-        com.openminis.app.data.SpeedTiers
+        if (!quiet) com.openminis.app.data.SpeedTiers
             .ultrafastUnsupportedNote(com.openminis.app.data.FastModePrefs.tier(), model)
             ?.let { com.openminis.app.logging.AppLogger.info("OpenAIProvider", "[SpeedTier] $it") }
 

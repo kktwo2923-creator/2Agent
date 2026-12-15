@@ -32,6 +32,33 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+/** Shared by the skill and MCP catalogues. Never retain decisions across menu/prompt builds. */
+internal object SessionEnablement {
+    inline fun <T> filter(
+        items: List<T>,
+        id: (T) -> String,
+        global: (T) -> Boolean,
+        loadOverrides: (MutableMap<String, Boolean>) -> Unit,
+    ): List<T> {
+        if (items.isEmpty()) return emptyList()
+        val decisions = HashMap<String, Boolean>(items.size)
+        try {
+            loadOverrides(decisions)
+        } catch (_: Exception) {
+            // A failed open/read (even midway through the cursor) may hide explicit denials.
+            return emptyList()
+        }
+        // Match the single-item lookup's first global value even for duplicate imported IDs.
+        return items.filter { item -> decisions.getOrPut(id(item)) { global(item) } }
+    }
+
+    fun read(db: SQLiteDatabase, sql: String, sessionId: String, out: MutableMap<String, Boolean>) {
+        db.rawQuery(sql, arrayOf(sessionId)).use { cursor ->
+            while (cursor.moveToNext()) out[cursor.getString(0)] = cursor.getInt(1) == 1
+        }
+    }
+}
+
 /**
  * Manages skill metadata (SQLite) and SKILL.md files on disk.
  * Mirrors iOS SkillStore architecture:
@@ -46,6 +73,8 @@ class SkillRepository(private val context: Context) {
         private const val TAG = "SkillRepository"
         private const val DB_NAME = "skills.db"
         private const val DB_VERSION = 3
+        internal const val SESSION_OVERRIDES_SQL =
+            "SELECT skill_id, is_enabled FROM session_skill_overrides WHERE session_id=?"
         private const val MAX_SKILLS_IN_PROMPT = 20
         private const val RECENT_WINDOW_MS = 7L * 24 * 3600 * 1000
         private const val RECENT_SLOTS = 10
@@ -320,6 +349,34 @@ class SkillRepository(private val context: Context) {
 
     // -- CRUD --
 
+    /** Install all companions before publishing the row. FILE keeps the older URL
+     * updater (which replaces SKILL.md before fetching siblings) off this path. */
+    internal fun installMarketSkill(item: com.openminis.app.extensions.SkillListing, expected: Skill?) = synchronized(skillsLock) {
+        val files = com.openminis.app.extensions.ExtensionFiles
+        val parsed = requireNotNull(discoveredSkill(item.name, item.files.getValue("SKILL.md").toString(Charsets.UTF_8))) { "无法解析技能" }
+        val id = slugify(parsed.name)
+        require(id == slugify(item.name) && id != "skill-creator" && parsed.body.isNotBlank() && parsed.name.none { it.isISOControl() }) { "技能入口无效或为保留名称" }
+        val old = _skills.value.firstOrNull { it.id == id }
+        check(old == expected && (old == null || files.owns(item, old.sourceURL))) { "存在同名技能或本地状态已变化，请刷新" }
+        val result = (old ?: Skill(id = id, name = item.name)).copy(
+            description = parsed.description, version = parsed.version, body = parsed.body, triggers = parsed.triggers,
+            sourceURL = files.receipt(item), importSource = ImportSource.FILE, updatedAt = System.currentTimeMillis(),
+        )
+        files.install(skillsDir, item, old?.sourceURL) {
+            if (old == null) {
+                db.execSQL("INSERT INTO skills (id,name,description,version,import_source,source_url,is_enabled,installed_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                    arrayOf<Any?>(id,result.name,result.description,result.version,result.importSource.value,result.sourceURL,1,result.installedAt,result.updatedAt))
+            } else {
+                val changes = android.content.ContentValues().apply {
+                    put("description", result.description); put("version", result.version)
+                    put("updated_at", result.updatedAt); put("source_url", result.sourceURL)
+                }
+                check(db.update("skills", changes, "id=? AND source_url=?", arrayOf(id, old.sourceURL!!)) == 1) { "技能记录已改变" }
+            }
+        }
+        mutateSkills { list -> list.filterNot { it.id == id } + result }
+    }
+
     fun add(name: String, description: String, body: String, version: String = "1.0.0", source: ImportSource = ImportSource.FILE, sourceURL: String? = null, triggers: List<String> = emptyList()): Skill? {
         val id = slugify(name)
         if (id.isBlank()) return null
@@ -380,6 +437,11 @@ class SkillRepository(private val context: Context) {
 
     // -- Session Overrides --
 
+    internal fun enabledForSession(sessionId: String): List<Skill> =
+        SessionEnablement.filter(_skills.value, Skill::id, Skill::isEnabled) {
+            SessionEnablement.read(db, SESSION_OVERRIDES_SQL, sessionId, it)
+        }
+
     fun isEnabledForSession(skillId: String, sessionId: String): Boolean {
         val cursor = db.rawQuery(
             "SELECT is_enabled FROM session_skill_overrides WHERE session_id=? AND skill_id=?",
@@ -422,6 +484,18 @@ class SkillRepository(private val context: Context) {
 
     // -- Prompt Fragment --
 
+    // Rendering is memoised by the fields the model can see; eligibility is not.
+    private val skillRows = SkillRowCache { id, name, description, triggers ->
+        buildString {
+            append("  <skill>\n")
+            append("    <name>").append(escapeXml(name)).append("</name>\n")
+            append("    <description>").append(escapeXml(description)).append("</description>\n")
+            if (triggers.isNotEmpty()) append("    <triggers>").append(escapeXml(triggers)).append("</triggers>\n")
+            append("    <path>/var/minis/skills/").append(id).append("/SKILL.md</path>\n")
+            append("  </skill>\n")
+        }
+    }
+
     /**
      * Build the system-prompt fragment that makes skills discoverable.
      * Discloses up to [MAX_SKILLS_IN_PROMPT] skills with 3-tier priority
@@ -429,7 +503,7 @@ class SkillRepository(private val context: Context) {
      * Returns null when the session has no enabled skills.
      */
     fun skillPromptFragment(sessionId: String): String? {
-        val enabled = _skills.value.filter { isEnabledForSession(it.id, sessionId) }
+        val enabled = enabledForSession(sessionId)
         if (enabled.isEmpty()) return null
 
         val total = enabled.size
@@ -437,7 +511,7 @@ class SkillRepository(private val context: Context) {
         val hasMore: Boolean
 
         if (total <= MAX_SKILLS_IN_PROMPT) {
-            selected = enabled.sortedByDescending { it.updatedAt }
+            selected = enabled
             hasMore = false
         } else {
             val picked = linkedMapOf<String, Skill>() // preserves insertion order + id dedupe
@@ -449,7 +523,7 @@ class SkillRepository(private val context: Context) {
             val recentLimit = minOf(RECENT_SLOTS, MAX_SKILLS_IN_PROMPT - picked.size).coerceAtLeast(0)
             enabled.asSequence()
                 .filter { it.updatedAt > cutoff && it.id !in picked }
-                .sortedByDescending { it.updatedAt }
+                .sortedWith(compareByDescending<Skill> { it.updatedAt }.thenBy { it.id })
                 .take(recentLimit)
                 .forEach { picked.putIfAbsent(it.id, it) }
             // Priority 3: fill remaining slots by useCount (desc)
@@ -457,7 +531,7 @@ class SkillRepository(private val context: Context) {
                 val remaining = MAX_SKILLS_IN_PROMPT - picked.size
                 enabled.asSequence()
                     .filter { it.id !in picked }
-                    .sortedByDescending { it.useCount }
+                    .sortedWith(compareByDescending<Skill> { it.useCount }.thenBy { it.id })
                     .take(remaining)
                     .forEach { picked.putIfAbsent(it.id, it) }
             }
@@ -467,16 +541,11 @@ class SkillRepository(private val context: Context) {
 
         val xml = buildString {
             append("<available_skills>\n")
-            for (skill in selected) {
+            // Same selected members = identical wire order, even after useCount changes.
+            for (skill in StablePrompt.selected(selected) { it.id }) {
                 // [PAR-261111-04] 300 characters, cut on a separator (was a hard 200).
-                val desc = SkillPromptText.truncate(skill.description, SkillPromptText.DESCRIPTION_LIMIT)
-                val triggers = SkillPromptText.triggersText(skill.triggers)
-                append("  <skill>\n")
-                append("    <name>").append(escapeXml(skill.name)).append("</name>\n")
-                append("    <description>").append(escapeXml(desc)).append("</description>\n")
-                if (triggers.isNotEmpty()) append("    <triggers>").append(escapeXml(triggers)).append("</triggers>\n")
-                append("    <path>/var/minis/skills/").append(skill.id).append("/SKILL.md</path>\n")
-                append("  </skill>\n")
+                val description = SkillPromptText.truncate(skill.description, SkillPromptText.DESCRIPTION_LIMIT)
+                append(skillRows.row(skill.id, skill.name, description, skill.triggers))
             }
             append("</available_skills>")
         }
@@ -489,7 +558,7 @@ class SkillRepository(private val context: Context) {
                 val selectedIds = selected.mapTo(HashSet(selected.size)) { it.id }
                 val omitted = enabled.filter { it.id !in selectedIds }
                 val maxUndisclosed = (100 - selected.size).coerceAtLeast(0)
-                val names = omitted.take(maxUndisclosed).joinToString(", ") { it.name }
+                val names = omitted.take(maxUndisclosed).sortedBy { it.id }.joinToString(", ") { it.name }
                 append("\n\n")
                 append(omitted.size).append(" more skills not shown above: ").append(names)
                 // [T-prompt-search-neutral] Names no search tool (iOS parity).

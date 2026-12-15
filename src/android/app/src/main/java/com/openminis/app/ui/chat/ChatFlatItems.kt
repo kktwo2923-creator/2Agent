@@ -732,6 +732,7 @@ internal fun buildFlatChatItems(
     // paragraph (see LiveMessageTracker). Callers rendering a live list pass
     // their tracker's set; static callers leave it empty.
     liveMessageIds: Set<String> = emptySet(),
+    liveSplit: LiveMarkdownSplit? = null,
 ): List<FlatChatItem> {
     val out = mutableListOf<FlatChatItem>()
     val usedKeys = if (seedKeys.isEmpty()) mutableSetOf() else seedKeys.toMutableSet()
@@ -952,7 +953,9 @@ internal fun buildFlatChatItems(
                             )))
                             return@forEachIndexed
                         }
-                        val rawFragments = splitMarkdownIntoBlockTexts(block.content)
+                        val rawFragments = if (blockIsStreaming && liveSplit != null) {
+                            liveSplit.split(block.content)
+                        } else splitMarkdownIntoBlockTexts(block.content)
                         // [T-android-row-keys-stable] Whether a message's text
                         // is one row per paragraph or merged into ~2000-char
                         // chunks depends ONLY on the message itself, never on

@@ -154,6 +154,7 @@ object Routes {
     const val NETWORK_TAILSCALE = "network_tailscale"
     const val NETWORK_PROXIES = "network_proxies"
     const val CONTAINER_DNS = "container_dns"
+    const val MARKET = "market"
     const val SKILLS = "skills"
     const val SKILL_DETAIL = "skill/{skillId}"
     const val SKILL_FILE = "skill_file/{skillId}/{relativePath}"
@@ -1392,6 +1393,16 @@ fun AppNavigation(
             }
         }
 
+        composable(Routes.MARKET) {
+            if (skillRepository != null && mcpRepository != null) {
+                com.openminis.app.ui.settings.ExtensionCenter(
+                    skillRepository, mcpRepository,
+                    onBack = { navController.safePopBackStack() },
+                    onSkill = { navController.safeNavigate(Routes.skillDetail(it)) },
+                    onMcp = { navController.safeNavigate(Routes.MCP) },
+                )
+            }
+        }
         composable(Routes.SKILLS) {
             if (skillRepository != null) {
                 SkillsManagementScreen(

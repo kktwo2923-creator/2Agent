@@ -419,11 +419,17 @@ lang: "auto"
      * missing or unreadable; an empty body parses to default-meta with
      * empty body and callers may treat that as "fall back to default".
      */
-    fun load(context: Context): SoulFile? {
+    fun load(context: Context): SoulFile? = readSoul(context, true)
+
+    // The prompt reads the same current Markdown, but never consumes either avatar.
+    internal fun promptFile(context: Context): SoulFile? = readSoul(context, false)
+
+    private fun readSoul(context: Context, includeAvatars: Boolean): SoulFile? {
         val file = fileLocation(context)
         if (!file.exists()) return null
         return try {
             val parsed = SoulMDParser.parse(file.readText())
+            if (!includeAvatars) return parsed
             parsed.copy(
                 metadata = parsed.metadata.copy(
                     icon = resolveIconForRead(context, parsed.metadata.icon),
@@ -659,7 +665,7 @@ object SystemPromptBuilder {
      * empty, matching pre-SOUL behavior.
      */
     fun identitySection(context: Context): String {
-        val file = SoulStore.load(context)
+        val file = SoulStore.promptFile(context)
         val name = (file?.metadata?.name ?: SoulMetadata.DEFAULT.name)
             .trim()
             .ifEmpty { "2Agent" }

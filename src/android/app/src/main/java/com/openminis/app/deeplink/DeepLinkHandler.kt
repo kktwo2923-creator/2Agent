@@ -180,6 +180,7 @@ object DeepLinkHandler {
                 else DeepLinkAction.OpenSettingsScreen(Routes.MODEL_GROUPS)
             "usage", "usage-stats", "usage_stats" ->
                 DeepLinkAction.OpenSettingsScreen(Routes.USAGE_STATS)
+            "market", "plugins" -> DeepLinkAction.OpenSettingsScreen(Routes.MARKET)
             "skills" -> DeepLinkAction.OpenSettingsScreen(Routes.SKILLS)
             // [FEAT-261129-01] (OpenMinis#629) Settings > MCP Integrations, the
             // path the system prompt names. `mcp-servers/<name>` lands on the

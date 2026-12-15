@@ -23,7 +23,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
-    abstract fun chatDao(): ChatDao
+    // Keep the public ChatDao interface (including test proxies) intact. Bind the
+    // optional recovery store to this exact Room instance, never a global DB.
+    protected abstract fun roomChatDao(): ChatDao
+    private val boundChatDao by lazy { RecoveryChatDao(this, roomChatDao()) }
+    fun chatDao(): ChatDao = boundChatDao
     abstract fun webAppShortcutDao(): WebAppShortcutDao
 
     companion object {

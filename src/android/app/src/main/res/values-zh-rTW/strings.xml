@@ -2850,4 +2850,9 @@
     <string name="empty_chat_hint_per_chat">每個工作階段獨立擁有 **workspace**、**attachments**、**offloads**、**browser** 目錄 — 工作階段結束時清理。</string>
     <string name="empty_chat_hint_shared">所有工作階段共用 **shared**、**skills**、**memory**、**mounts** — 跨工作階段持久保留。</string>
     <string name="chat_link_session_missing">此對話已不存在</string>
+    <string name="chat_prior_prompt_58">查看上一則訊息</string>
+    <string name="chat_to_latest_58">跳到最新訊息</string>
+    <string name="usage_retry_58">重試</string>
+    <string name="usage_recent_58">最近一次請求</string>
+    <string name="usage_recent_note_58">— 表示服務商未上報</string>
 </resources>

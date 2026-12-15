@@ -229,10 +229,7 @@ fun ComposerSendButton(
     Box(
         modifier = modifier
             .size(38.dp)
-            .background(
-                if (canActivate && !busy) ChatColors.sendButton else ChatColors.sendButtonDisabled,
-                CircleShape,
-            )
+            .then(ChatFinish.action(canActivate && !busy))
             .clip(CircleShape)
             .combinedClickable(
                 onClick = {
@@ -265,9 +262,8 @@ fun ComposerSendButton(
             Icon(
                 Icons.Default.ArrowUpward,
                 contentDescription = "Send",
-                tint = if (canActivate) ChatColors.background
-                else ChatColors.primaryText.copy(alpha = 0.5f),
-                modifier = Modifier.size(20.dp),
+                tint = if (canActivate) Color.White else ChatFinish.ink().copy(alpha = .38f),
+                modifier = Modifier.size(18.dp),
             )
         }
         SendReturnModeMenu(
@@ -549,7 +545,7 @@ fun ComposerStopButton(
         modifier = modifier
             .size(38.dp)
             .alpha(if (locked) 0.4f else 1f)
-            .background(Color(0xFFFF3B30), CircleShape)
+            .then(ChatFinish.action(true))
             .clip(CircleShape)
             .combinedClickable(
                 enabled = !locked,

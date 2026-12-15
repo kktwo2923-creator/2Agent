@@ -181,6 +181,17 @@ fun NetworkSettingsScreen(
         },
     )
     SettingsScaffold(title = title, onBack = onBack) {
+        if (page == NetworkPage.ROUTING) {
+            val prefs = remember(context) { context.getSharedPreferences("model_recovery_v1", 0) }
+            SettingsSection(header="模型请求恢复 · 实验性",footer="仅支持主聊天的 OpenAI 兼容文本流。下次任务生效。任一开关启用时使用严格终态检查和保守回退。目标模式始终启用适用的安全保护。") {
+                for ((key, label) in listOf("observe" to "记录脱敏连接阶段", "retry" to "未发送时有限重连", "checkpoint" to "保存中断和工具检查点")) {
+                    var enabled by remember(key) { mutableStateOf(prefs.getBoolean(key,false)) }
+                    SettingsSwitchRow(title=label,checked=enabled,onCheckedChange={ value ->
+                        enabled = value; prefs.edit().putBoolean(key,value).apply()
+                    })
+                }
+            }
+        }
         // While routing is off, every page shows the switch back on in place.
         if (settings.forceDirect) {
             SettingsSection(footer = stringResource(R.string.network_paused_message)) {

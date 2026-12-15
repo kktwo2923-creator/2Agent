@@ -46,11 +46,11 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "top.ktwo.twoagent.tricore"
+        applicationId = "com.ktwo.a2agent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 54
-        versionName = "1.16.4"
+        versionCode = 58
+        versionName = "1.16.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

@@ -86,6 +86,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOn
+import com.openminis.app.network.RecoveryContext
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -943,6 +945,10 @@ class ChatViewModel(
      * dropped instead of re-creating an overlay entry nothing would drain.
      */
     private val liveTurn = LiveTurnGuard()
+    private val workingView = java.util.concurrent.atomic.AtomicReference<FreeHandContext?>(null)
+    private fun liveWorkingView() = workingView.get()?.takeIf { liveTurn.isLive(it.generation) }
+    private fun projectedHistory(messages: List<LLMMessage>): List<LLMMessage> =
+        liveWorkingView()?.project(messages) ?: messages
 
     /**
      * [FIX-261027-02] The live bubble's id and the index of its first block the
@@ -1200,6 +1206,7 @@ class ChatViewModel(
         var pendingBlocks: List<AssistantBlock> = emptyList()
         var pendingAwaiting: Boolean = false
     }
+    private val replyTails = java.util.concurrent.ConcurrentHashMap<String, ReplyTail>()
     private val streamFlushStates = HashMap<String, StreamFlushState>()
     // The collector appends on IO; Stop drains on Main before the collector unwinds.
     private val thinkingStreamBuffers = java.util.concurrent.ConcurrentHashMap<String, ThinkingStreamBuffer>()
@@ -1214,17 +1221,20 @@ class ChatViewModel(
      */
     private fun clearStreamFlushState(id: String) {
         streamFlushStates.remove(id)?.trailingJob?.cancel()
+        replyTails.remove(id)
         thinkingStreamBuffers.remove(id)?.closeAndSnapshot()
     }
     private fun clearAllStreamFlushStates() {
         streamFlushStates.values.forEach { it.trailingJob?.cancel() }
         streamFlushStates.clear()
+        replyTails.clear()
         thinkingStreamBuffers.keys.toList().forEach { id ->
             thinkingStreamBuffers.remove(id)?.closeAndSnapshot()
         }
     }
     /** Cancel + drop flush states for any message id NOT in [keptIds] (retry/truncate). */
     private fun retainStreamFlushStates(keptIds: Set<String>) {
+        replyTails.keys.filter { it !in keptIds }.forEach { replyTails.remove(it) }
         val drop = streamFlushStates.keys.filter { it !in keptIds }
         for (id in drop) streamFlushStates.remove(id)?.trailingJob?.cancel()
         thinkingStreamBuffers.keys.filter { it !in keptIds }.forEach { id ->
@@ -1232,18 +1242,9 @@ class ChatViewModel(
         }
     }
 
-    // Dual-path flush thresholds — ported from iOS. Time tiers scale with total
-    // length; the newline fast-path flushes immediately on a line break once
-    // enough new chars have accumulated, gated to short docs so dense
-    // box-drawing streams don't pin the flush rate to the per-token cadence.
-    private fun streamFlushThrottleMs(len: Int): Long = when {
-        len < 500 -> 200L
-        len < 2_000 -> 300L
-        len < 32_000 -> 500L
-        len < 64_000 -> 1_000L
-        len < 128_000 -> 1_500L
-        else -> 2_000L
-    }
+    // Only non-text channels use the fallback window. Text snapshots have their own
+    // budget in the stream collector; never add a second wait for the same content.
+    private fun streamFlushThrottleMs(len: Int): Long = ChatPacing.interval(len)
 
     /**
      * Composer draft. Owned by VM so it survives navigation (e.g. push EnvVars
@@ -2091,7 +2092,8 @@ class ChatViewModel(
     }
 
     /** The frozen trim applied to a compacted history (measurement and requests share it). */
-    private fun applyFrozenTrim(compacted: List<LLMMessage>): List<LLMMessage> {
+    private fun applyFrozenTrim(history: List<LLMMessage>): List<LLMMessage> {
+        val compacted = projectedHistory(history)
         val state = trimState?.takeIf { trimStateSid == activeSessionId } ?: return compacted
         return ContextTrimPlanner.apply(compacted, state, trimOffloader) ?: run {
             // A cut-off key is gone (history rebuilt by retry / rerun / revert): plan again.
@@ -2152,7 +2154,7 @@ class ChatViewModel(
             keepRecentIterations = if (tight) 1 else 3,
             allowCollapse = collapse,
         )
-        val result = ContextTrimPlanner.plan(compacted, wm.target, options, measure, trimOffloader)
+        val result = ContextTrimPlanner.plan(projectedHistory(compacted), wm.target, options, measure, trimOffloader)
         trimState = result.state.takeUnless { it.isEmpty }
         trimStateSid = activeSessionId
         trimStateWindow = wm.window
@@ -2283,7 +2285,8 @@ class ChatViewModel(
         contextCalibrationRatios.clear()
         contextCalibrationRatios.putAll(state.ratios)
         lastLearnedCalibration = state.lastLearned
-        contextFixedTokens = state.fixedTokens
+        // Historical calibration may be from another execution profile. Recount actual schema + prefix.
+        contextFixedTokens = 0
         lastDispatchEstimate = 0
         lastDispatchModel = null
         lastDispatchWindow = 0
@@ -2760,6 +2763,8 @@ class ChatViewModel(
                 browserEnabled = com.openminis.app.tools.AgentToolSwitch.BROWSER.isEnabled(context),
                 rosterNames = if (delegate) providerRepository.subAgents.map { it.name } else emptyList(),
                 userAskExposed = userAskExposedThisRun,
+                contextTool = if (selectedCore.value == ChatCore.FREEHAND && !isHelper) FreeHandContext.definition else null,
+                goalTool = if (taskControl.goalTool() && !isHelper) GoalMode.tool else null,
             )
         }
 
@@ -4206,6 +4211,8 @@ class ChatViewModel(
          */
         val streamMs: Long = 0L,
         val streamOutput: Long = 0L,
+        val recentCachePercent: Double? = null,
+        val recentSpeed: Double? = null,
     ) {
         /**
          * Average output tokens per second, or null when nothing measurable
@@ -4262,9 +4269,9 @@ class ChatViewModel(
      * — token data rarely changes mid-view, and we want to avoid reactive
      * overhead per token chunk.
      */
-    suspend fun loadSessionTokenStats(): SessionTokenStats {
+    suspend fun loadSessionTokenStats(): SessionTokenStats = withContext(Dispatchers.Default) {
         val sid = realSessionId.ifEmpty { sessionId }
-        if (sid.isEmpty()) return SessionTokenStats(0, 0, 0, 0, 0, 0)
+        if (sid.isEmpty()) return@withContext SessionTokenStats(0, 0, 0, 0, 0, 0)
         val usages = chatRepository.sessionTokenUsages(sid)
         var input = 0L
         var output = 0L
@@ -4273,14 +4280,21 @@ class ChatViewModel(
         var context = 0
         var streamMs = 0L
         var streamOutput = 0L
+        var lastCache: Double? = null
+        var lastSpeed: Double? = null
         for (json in usages) {
             try {
                 val obj = org.json.JSONObject(json)
-                input += obj.optLong("inputTokens", 0L)
-                val turnOutput = obj.optLong("outputTokens", 0L)
+                val row = com.openminis.app.usage.StoredUsageJson.fromObject(obj)
+                input += row.input
+                val turnOutput = row.output
                 output += turnOutput
-                cacheRead += obj.optLong("cacheReadTokens", 0L)
-                cacheWrite += obj.optLong("cacheCreationTokens", 0L)
+                cacheRead += row.cacheRead
+                cacheWrite += row.cacheWrite
+                if (!row.copied) {
+                    lastCache = ReplyMetrics.cachePercent(row)
+                    lastSpeed = ReplyMetrics.speed(row, obj.optLong("streamMs", 0L))
+                }
                 val ctx = obj.optInt("latestContextTokens", 0)
                 if (ctx > 0) context = ctx
                 // [T-android-token-usage-output-speed] Absent on every row
@@ -4296,11 +4310,14 @@ class ChatViewModel(
             } catch (_: Exception) { /* skip malformed row */ }
         }
         val snapshot = _messages.value
-        val assistantCount = snapshot.count { it.role == "assistant" }
-        val toolCalls = snapshot.filter { it.role == "assistant" }
-            .sumOf { msg -> msg.toolBlocks.count { it.kind != "text" && it.kind != "info" } }
+        var assistantCount = 0
+        var toolCalls = 0
+        for (msg in snapshot) if (msg.role == "assistant") {
+            assistantCount++
+            toolCalls += msg.toolBlocks.count { it.kind != "text" && it.kind != "info" }
+        }
         val loops = maxOf(toolCalls, assistantCount)
-        return SessionTokenStats(input, output, cacheRead, cacheWrite, context, loops, streamMs, streamOutput)
+        SessionTokenStats(input, output, cacheRead, cacheWrite, context, loops, streamMs, streamOutput, lastCache, lastSpeed)
     }
 
     // [T-android-split-chat] toggleMemorySheet / dismissMemorySheet moved to ChatViewModelUiStateExt.kt.
@@ -6044,7 +6061,7 @@ class ChatViewModel(
             messages = listOf(
                 LLMMessage(role = LLMMessage.Role.USER, content = userMessage)
             ),
-            systemPrompt = compactSummarySystemPrompt,
+            systemPrompt = CorePrompts.summary(selectedCore.value, isHelper, compactSummarySystemPrompt),
             maxTokens = maxOut,
             // Mirror iOS AIChatViewModel.swift:12926 — null lets the
             // provider/model use its default. gpt-5.x family rejects any
@@ -6576,6 +6593,61 @@ class ChatViewModel(
 
     /** The real session ID (same as sessionId for existing sessions, generated on first message for drafts). */
     internal var realSessionId: String = if (isDraft) "" else sessionId
+    internal val taskControl = TaskControl(chatRepository, { activeSessionId }, liveTurn::isLive)
+    private val resolvingTask = java.util.concurrent.atomic.AtomicBoolean(false)
+    internal val recoveryDialog = MutableStateFlow(false)
+    private var recoveryInstruction: String? = null
+    private val runFence = java.util.concurrent.atomic.AtomicLong()
+
+    /** The user, not a model, can create/replace a goal or grant another budget. */
+    internal fun setChatGoal(next: GoalState?, startNow: Boolean = false) {
+        if (isHelper || helperSessionOccupied || _isCompacting.value || !sessionLoaded.value || !resolvingTask.compareAndSet(false,true)) return
+        val goalFence = runFence.get()
+        viewModelScope.launch {
+            try {
+                val ok = taskControl.configure(next)
+                contextFixedTokens = 0
+                if (!ok) { _error.value = "未能保存目标，请检查会话或核实待确认的操作。"; return@launch }
+                if (goalFence == runFence.get() && startNow && next != null && next.status == "active" && !helperSessionOccupied &&
+                    _inputText.value.isBlank() && _attachments.value.isEmpty() && taskControl.interrupted.value == null) {
+                    sendMessage(if (next.progress.isBlank()) next.target else "继续当前目标，基于已核实的结果推进，勿重复已完成操作。")
+                }
+            } finally { resolvingTask.set(false) }
+        }
+    }
+    internal fun pauseChatGoal() {
+        taskControl.pause("用户已暂停目标。")
+        if (_isStreaming.value) cancelStream(keepBackground = true)
+        else viewModelScope.launch { taskControl.flush() }
+    }
+    internal fun confirmRecovery(regenerate:Boolean, acknowledgeOnly:Boolean = false) {
+        if (helperSessionOccupied || _isCompacting.value || !sessionLoaded.value || !resolvingTask.compareAndSet(false,true)) return
+        val before = taskControl.interrupted.value
+        recoveryDialog.value = false
+        if (before == null || before.unknownTool && !acknowledgeOnly) { resolvingTask.set(false); return }
+        val ticket = runFence.get()
+        viewModelScope.launch {
+            try {
+                if (!taskControl.acknowledge()) { _error.value = "无法确认恢复状态，未发送。"; return@launch }
+                if (acknowledgeOnly || ticket != runFence.get() || helperSessionOccupied || _isCompacting.value) return@launch
+                taskControl.releaseQueue()
+                // Never call retryLast here: without a durable partial it can remove a previous success.
+                recoveryInstruction = if (regenerate && before.chars > 0)
+                    "<system-reminder>The user explicitly requested a new version of the interrupted answer. Keep prior results and regenerate the answer from the beginning, not the task. Do not repeat tool side effects.</system-reminder>"
+                else "<system-reminder>Continue from the preserved response after an interruption. Check tool results; never repeat side effects. This is a new request.</system-reminder>"
+                _canResume.value = true
+                try { resume() } finally { recoveryInstruction = null }
+            } finally { resolvingTask.set(false) }
+        }
+    }
+
+    private fun cancelTaskRecovery() {
+        runFence.incrementAndGet()
+        taskControl.stop()
+        recoveryDialog.value = false
+        viewModelScope.launch { taskControl.stopPersist() }
+    }
+
     private val selectedCore = MutableStateFlow(ChatCore.read(context,sessionId))
     internal val chatCore = selectedCore.asStateFlow()
     private fun persistChatCore(id: String) {
@@ -6587,7 +6659,11 @@ class ChatViewModel(
     }
     @Suppress("UNUSED_PARAMETER") // Single native backend; retain the caller ABI.
     internal fun saveChatCore(core: ChatCore, preferChroot: Boolean): Boolean {
-        if (helperSessionOccupied) return false
+        if (helperSessionOccupied || _isCompacting.value || liveTurn.liveGeneration() != null) return false
+        if (core != selectedCore.value) {
+            contextFixedTokens = 0
+            trimReplanPending = true
+        }
         selectedCore.value = core
         persistChatCore(activeSessionId)
         return true
@@ -7134,6 +7210,7 @@ class ChatViewModel(
             // block so the EXIT log in `finally` can still read it after
             // an early-return / exception path.
             val tHangDiagStart = System.currentTimeMillis()
+            if (!isDraft && !isHelper) taskControl.load()
             println("[T-HANG-DIAG] loadSession ENTER session=$sessionId isDraft=$isDraft")
             com.openminis.app.diagnostics.PerfLongCtx.step(sessionId, "loadSession.enter", "isDraft=$isDraft")
             try {
@@ -7603,7 +7680,7 @@ class ChatViewModel(
             }
             // [T-port-user-ask-recovery] A recovered answer (or timeout) was
             // written above: the run continues from it.
-            if (resumeAfterUserAskRecovery && _canResume.value && !_isStreaming.value) {
+            if (!taskControl.holdQueue && resumeAfterUserAskRecovery && _canResume.value && !_isStreaming.value) {
                 AppLogger.info(TAG, "[UserAsk] RECOVER resuming run after load sid=${activeSessionId.take(8)}")
                 resume()
             }
@@ -8661,6 +8738,8 @@ class ChatViewModel(
      */
     fun clearChat() {
         if (_isStreaming.value) cancelStream()
+        taskControl.stop()
+        viewModelScope.launch { taskControl.reset() }
         val sid = activeSessionId
         // [FEAT-261111-08] A cleared chat loses its floating items (iOS clearChat).
         com.openminis.app.ui.floating.FloatingStore.post {
@@ -9039,6 +9118,7 @@ class ChatViewModel(
      * Mirrors iOS's edit/retry behavior — no duplicate user messages.
      */
     fun retryFromMessage(messageId: String) {
+        if (taskControl.requiresReview()) { recoveryDialog.value = true; return }
         startRetryFromMessage(messageId)
     }
 
@@ -10025,6 +10105,7 @@ class ChatViewModel(
         fallbackStrategy: com.openminis.app.data.model.FallbackStrategy,
     ) {
         while (_promptQueue.value.isNotEmpty()) {
+            if (taskControl.holdQueue) return
             // [T-android-mute-reset-on-drain] A drained batch is a new turn.
             // Stopping a sub agent mutes the parent's CURRENT turn (a sibling
             // that finishes afterwards must not re-wake it); the mute used to
@@ -10281,6 +10362,12 @@ class ChatViewModel(
         // a deferred answer) neither reads nor clears the composer: its text
         // is an argument, and so are its files. Before, the idle path took the
         // user's staged files into the background turn and cleared them.
+        if (taskControl.requiresReview() || (headless && taskControl.holdQueue && taskControl.interrupted.value != null)) {
+            if (!headless) recoveryDialog.value = true
+            return SubmitOutcome.Rejected("review_required")
+        }
+        if (!headless) taskControl.releaseQueue()
+        if (_isStreaming.value && taskControl.goalTool()) taskControl.pause("有新输入，自动续跑已暂停。")
         val promptAttachments = PromptAttachments.of(ownsComposer = !headless, own = headlessAttachments, composer = _attachments.value)
         // [T-android-paste-mediaref] `[Pasted#N]` markers are NOT expanded here
         // any more.
@@ -10723,6 +10810,7 @@ class ChatViewModel(
 
                         AppLogger.info(TAG_STREAM, "send runAgentLoop CALL")
                         runAgentLoop(
+                            interactive = !headless && !userAskAnswer && prefill.isEmpty(),
                             provider = provider,
                             systemPrompt = systemPrompt,
                             fallbackProviders = fallbackProviders,
@@ -10991,6 +11079,8 @@ class ChatViewModel(
      *     persisted row so a re-load doesn't resurrect the failed turn.
      */
     fun retryLast() {
+        if (taskControl.interrupted.value != null) { recoveryDialog.value = true; return }
+        taskControl.releaseQueue()
         if (_isStreaming.value) return
         // [T-android-mute-reset-on-drain] Retry is new work, as on iOS.
         com.openminis.app.agent.jobs.AgentJobRegistry.clearDelegationMute(activeSessionId)
@@ -11162,6 +11252,7 @@ class ChatViewModel(
                         val fallbackProviders = buildFallbackProviders(provider)
                         AppLogger.info(TAG_STREAM, "retryLast runAgentLoop CALL")
                         runAgentLoop(
+                            manual = true,
                             provider = provider,
                             systemPrompt = systemPrompt,
                             fallbackProviders = fallbackProviders,
@@ -11845,7 +11936,7 @@ class ChatViewModel(
         prefill: List<com.openminis.app.scheduled.PrefilledToolCall>,
     ): com.openminis.app.scheduled.ScriptedToolTurn? {
         if (prefill.isEmpty()) return null
-        val available = agentTools.map { it.name }.toSet()
+        val available = agentTools.map { it.name }.toSet() - FreeHandContext.NAME - GoalMode.NAME
         val turn = com.openminis.app.scheduled.ScriptedToolTurn.from(prefill, available)
         if (turn == null || turn.calls.size < prefill.size) {
             AppLogger.warning(
@@ -11860,6 +11951,8 @@ class ChatViewModel(
 
     private suspend fun runAgentLoop(
         provider: LLMProvider,
+        interactive: Boolean = false,
+        manual: Boolean = false,
         systemPrompt: String?,
         fallbackProviders: List<FallbackCandidate> = emptyList(),
         fallbackStrategy: com.openminis.app.data.model.FallbackStrategy = com.openminis.app.data.model.FallbackStrategy.default,
@@ -11873,11 +11966,28 @@ class ChatViewModel(
         // that already started the next turn keeps its token.
         val turnGen = liveTurn.begin()
         try {
+            val options = RecoveryOptions.read(context)
+            if (!isHelper) taskControl.load()
+            val allowed = (interactive || manual) && !isHelper
+            val guard = allowed && provider is com.openminis.app.provider.openai.OpenAIProvider &&
+                !com.openminis.app.provider.openai.OpenAIProvider.isCodexImageModelId(provider.model.id)
+            taskControl.begin(turnGen,interactive && !isHelper,guard && (options.checkpoint || taskControl.goal.value?.status == "active"))
+            var returned = false
             val core = selectedCore.value
             val driver = if (core == ChatCore.MINIS) null else CoreRun(context, activeSessionId, core)
+            val view = if (core == ChatCore.FREEHAND && !isHelper) FreeHandContext(turnGen) else null
+            if (view != null) workingView.set(view)
             try {
-                runAgentLoopBody(provider, systemPrompt, fallbackProviders, fallbackStrategy, prefill, turnGen, driver)
-            } finally { driver?.close() }
+                runAgentLoopBody(provider, systemPrompt, fallbackProviders, fallbackStrategy, prefill, turnGen, driver, options, allowed)
+                returned = true
+            } finally {
+                withContext(NonCancellable) { taskControl.finish(turnGen, returned) }
+                if (view != null) {
+                    workingView.compareAndSet(view, null)
+                    view.close()
+                }
+                driver?.close()
+            }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             // [stop-diag] Logged and rethrown; behaviour unchanged.
             AppLogger.info(TAG_STREAM, "[stop-diag] runAgentLoop EXIT reason=cancelled sid=$activeSessionId cause=${ce.message}")
@@ -11893,6 +12003,722 @@ class ChatViewModel(
         }
     }
 
+
+    private suspend fun dispatchBatch(
+        turn: Int, turnGen: Long, driver: CoreRun?, recovery: RecoveryContext?,
+        assistantId: String, allToolBlocks: MutableList<AssistantBlock>, accumulatedText: String,
+        turnStartBlockIndex: Int, toolCalls: List<Triple<String,String,JSONObject>>,
+        toolInputMap: Map<String,String>, toolInputChunkRings: MutableMap<String, MutableList<String>>,
+        assistantParts: List<AgentContentPart>, lastUsage: LLMUsage?, turnReasoningContent: String?,
+        turnStreamMs: Long, savedTextRow: String?, turnFinishReason: String?,
+    ) {
+        AppLogger.info(TAG_STREAM, "runAgentLoop turn=$turn dispatching ${toolCalls.size} tool call(s), continuing")
+
+        // [T-android-session-last-message-live-tool-call] Push a live
+        // preview to the session list NOW, before the (possibly long-
+        // running) tools execute. The authoritative assistant row isn't
+        // written until turn end (persistAssistantTurn below), so without
+        // this the home list shows a stale preview — or "No messages yet"
+        // for a turn that opened with a tool call and no prior text —
+        // for the entire tool duration. extractTextPreview prefers the
+        // assistant's partial text and falls back to the tool summary, so
+        // the list reflects exactly what the model just emitted. Mirrors
+        // iOS overlaying the live VM's last message over the DB value.
+        run {
+            val livePreviewParts = buildTurnParts(allToolBlocks, turnStartBlockIndex, toolInputMap)
+            val liveMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
+            if (livePreviewParts.isNotEmpty()) {
+                val livePartsJson = buildAssistantPartsJson(livePreviewParts, liveMeta)
+                chatRepository.updateSessionPreview(realSessionId.ifEmpty { sessionId }, livePartsJson)
+                // [T-port-user-ask-recovery] The row a recovered question attaches to.
+                userAskBatchSnapshot = livePartsJson to toolCalls.map { it.first }
+            }
+        }
+
+        // Execute all tool calls
+        val resultParts = mutableListOf<AgentContentPart>()
+        // [T-android-concurrent-tools] Run this turn's tool calls CONCURRENTLY.
+        //
+        // Anthropic, OpenAI and Gemini all emit several tool_use blocks in
+        // one assistant turn, and this loop used to await them one at a
+        // time. Measured on a Pixel 4a with three independent
+        // `date; sleep 5; date` shells in a single turn: each started
+        // exactly when the previous finished — 15s wall clock for 5s of
+        // actual work. iOS has dispatched these through a TaskGroup since
+        // 2026-05-26 (AIChatViewModel+ConcurrentTools.swift); Android was
+        // written in March against the then-serial iOS loop and never
+        // followed. This is that port.
+        //
+        // Shape chosen to keep the 280-line body byte-identical: each
+        // iteration becomes an `async` whose result is placed at its OWN
+        // INDEX, rather than appended. Order is not cosmetic — Anthropic
+        // requires tool_result order to mirror tool_use order within a
+        // message, and an append-as-they-finish list would interleave by
+        // completion time. The three early-exit paths inside the body
+        // return their error result the same way.
+        //
+        // MAX_CONCURRENT_TOOLS bounds the fan-out: native child processes and
+        // WebView tabs both compete for a phone's scheduler, and an
+        // unbounded turn could start a dozen shells at once.
+        if (recovery?.handled == true && toolCalls.size > 1 && toolCalls.any { it.second == com.openminis.app.agent.userask.UserAskPromptText.TOOL_NAME }) {
+            taskControl.pause("等待用户确认，不执行混合操作。")
+            error("确认请求应单独发送，已阻止整批操作。")
+        }
+        val guardedBatch = taskControl.hasCheckpoint(turnGen) && recovery?.handled == true &&
+            toolCalls.none { it.second == com.openminis.app.agent.userask.UserAskPromptText.TOOL_NAME }
+        if (toolCalls.any { it.second == com.openminis.app.agent.userask.UserAskPromptText.TOOL_NAME }) {
+            taskControl.pause("需要用户输入或授权，已暂停目标。")
+        }
+        val earlyRow = if (guardedBatch) {
+            val earlyMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
+            check(buildAssistantPartsJson(assistantParts,earlyMeta).length <= ChatRepository.MAX_MESSAGE_PARTS_JSON_LENGTH) { "工具参数过大，无法安全保存。" }
+            persistAssistantTurn(assistantParts,lastUsage,turnReasoningContent,earlyMeta,assistantId,turnStreamMs,savedTextRow)
+                .also { row -> taskControl.prepareTools(turnGen,toolCalls.map { it.first },row) }
+        } else null
+        val slots = kotlinx.coroutines.sync.Semaphore(MAX_CONCURRENT_TOOLS)
+        val slotResults = arrayOfNulls<List<AgentContentPart>>(toolCalls.size)
+        // [T-tool-title-reminder] Tools whose schema declares tool_title
+        // One live snapshot for this batch. The dispatcher still checks permission
+        // switches at execution time; the next request re-reads all gates.
+        val agentTools = this@ChatViewModel.agentTools
+        val titledTools = agentTools.filter { ToolTitleReminder.declaresTitle(it.parameters.keys) }
+            .map { it.name }.toSet()
+        // [T-batch-read-after-write] A read that comes after a write in the
+        // same batch waits for that write (iOS 1eb3e2bef). Every call used
+        // to start at once, so `shell_execute` (render q-1.png) +
+        // `read_image q-1.png` in one turn read the file before the shell
+        // had run and failed, or read the PREVIOUS version of a file being
+        // regenerated. Only reader-after-writer pairs are ordered. The wait
+        // happens before the reader takes a slot, so it never holds one a
+        // writer needs.
+        val batchNames = toolCalls.map { it.second }
+        val slotJobs = arrayOfNulls<kotlinx.coroutines.Job>(toolCalls.size)
+        // [FIX-261129-02] OpenMinis#630. This turn's stop reason, read by
+        // the truncation guard below: on max_tokens a call that fails
+        // preflight had its arguments cut off, not left out.
+        val dispatchFinishReason: String? = turnFinishReason
+        kotlinx.coroutines.coroutineScope {
+            toolCalls.mapIndexed { slotIndex, (id, name, args) ->
+                async {
+                    if (driver != null) {
+                        if (slotIndex > 0) checkNotNull(slotJobs[slotIndex-1]).join()
+                        driver.claim(id)
+                    }
+                    val earlierWriters = BatchToolOrder.writersBefore(slotIndex, batchNames)
+                    if (earlierWriters.isNotEmpty()) {
+                        val waitStart = System.currentTimeMillis()
+                        earlierWriters.forEach { slotJobs[it]?.join() }
+                        android.util.Log.i(
+                            "ToolChain[VM]",
+                            "[BatchOrder] $name [$slotIndex] waited ${System.currentTimeMillis() - waitStart}ms for writer(s) $earlierWriters in the same batch",
+                        )
+                    }
+                    // Per-slot collector. `resultParts` was shared and
+                    // appended to; with concurrent bodies that would race
+                    // AND lose ordering, so each call fills its own list
+                    // and the lists are concatenated in index order below.
+                    val resultParts = mutableListOf<AgentContentPart>()
+                    slots.withPermit {
+                        // [T-android-concurrent-tools] Ref-count this call so
+                        // the overlay clears only when the LAST of a
+                        // concurrent batch finishes, not the first.
+                        //
+                        // try/finally rather than a decrement beside each
+                        // clearToolRunning: the body has three early
+                        // `return@withPermit` exits and the normal path's
+                        // clear sits inside a conditional, so any manual
+                        // pairing would leak the count on some path and
+                        // wedge the overlay "running" for the rest of the
+                        // session. finally is the only placement that
+                        // cannot be forgotten by a later edit.
+                        SessionActivityTracker.toolStarted()
+                        try {
+                    // [T-android-overlay-tool-title] Pull tool_title uniformly
+                    // from args for ALL tools — without this browser_use's
+                    // tool_title never reached the overlay (only shell_execute
+                    // had a per-tool status override that surfaced it). Reading
+                    // it here also means new tools added later automatically
+                    // get title-in-overlay behavior without per-call plumbing.
+                    val dispatchToolTitle = try {
+                        ToolTitleReminder.titleOf(args)
+                    } catch (_: Exception) { null }
+                    SessionActivityTracker.updateToolStatus(
+                        status = "Running: $name",
+                        toolName = name,
+                        isRunning = true,
+                        toolTitle = dispatchToolTitle,
+                    )
+                    // JSON repair (T-tool-json-repair b2c4f8a6): salvage truncated /
+                    // type-mismatched / typo'd args BEFORE preflight rejects them.
+                    // Mutates `args` in place; downstream argsStr and preflight see
+                    // the repaired payload. Mirrors iOS repairToolArgs in
+                    // AIChatViewModel.swift.
+                    val repairs = if (recovery?.handled == true || name == GoalMode.NAME) emptyList() else com.openminis.app.provider.ToolJsonRepair.repair(
+                        name, args, toolInputChunkRings[id]?.lastOrNull(), agentTools,
+                    )
+                    if (repairs.isNotEmpty()) {
+                        AppLogger.warning(
+                            "ToolPreflight",
+                            "[ToolRepair] REPAIRED tool=$name id=$id strategies=[${repairs.joinToString(", ")}] " +
+                                "argsKeys=[${args.keys().asSequence().toList().sorted().joinToString(",")}] " +
+                                "rawTail=<<<${toolInputChunkRings[id]?.lastOrNull()?.take(500) ?: ""}>>>"
+                        )
+                    }
+                    // [T-truncated-args-visibility #119] Non-null when THIS call's
+                    // arguments arrived truncated and were auto-closed. Only the
+                    // truncation strategy means the VALUE was cut short; coercion
+                    // and fuzzy-name repairs fix the shape of a complete argument.
+                    // Mirrors iOS truncationRepairTag.
+                    val truncationRepairTag: String? = repairs.firstOrNull { it.startsWith("truncation+") }
+
+                    // [T-truncated-args-visibility #119] Refuse truncated WRITES.
+                    // Auto-closing an unterminated JSON string is indistinguishable
+                    // from the model ending `content` there, so a half file lands on
+                    // disk while UI and tool result both report success. For writes a
+                    // partial artifact is silent corruption of user data and is worse
+                    // than no write at all; read-only and shell tools keep the
+                    // repair-and-run behaviour. Mirrors iOS ConcurrentTools.
+                    if (truncationRepairTag != null && (name == "file_write" || name == "file_edit")) {
+                        val path = args.optString("path", "").ifBlank { args.optString("file_path", "") }
+                        AppLogger.warning(
+                            "ToolPreflight",
+                            "[ToolRepair] REFUSED truncated write tool=$name id=$id strategy=$truncationRepairTag path=$path"
+                        )
+                        val modelMessage = buildString {
+                            append("Error: This call was NOT executed. Its argument stream was truncated ")
+                            append("in transit (repair strategy: $truncationRepairTag), so the `content` ")
+                            append("your client sent was cut short and would have written an incomplete file")
+                            if (path.isNotBlank()) append(" to $path")
+                            append(". Nothing was written to disk — the target file is unchanged.\n\n")
+                            append("The most likely cause is the response hitting its output-token limit ")
+                            append("mid-argument")
+                            if (com.openminis.app.provider.StopReasons.isMaxTokens(dispatchFinishReason)) {
+                                append(" (this turn ended with finish_reason=$dispatchFinishReason)")
+                            }
+                            append(". ")
+                            // [FIX-261129-02] Same chunking guidance as the
+                            // unrepairable case (append=true for file_write).
+                            append(com.openminis.app.provider.ToolArgTruncation.chunkingAdvice(name))
+                        }
+                        val refusedIdx = allToolBlocks.indexOfFirst { it.id == id }
+                        if (refusedIdx >= 0) {
+                            val elapsed = System.currentTimeMillis() - allToolBlocks[refusedIdx].startTimeMs
+                            allToolBlocks[refusedIdx] = allToolBlocks[refusedIdx].copy(
+                                toolStatus = ToolBlockStatus.FAILED,
+                                content = "Blocked: arguments were truncated in transit",
+                                durationMs = elapsed,
+                            )
+                            withContext(Dispatchers.Main) {
+                                updateAssistantMessage(assistantId, accumulatedText, true, allToolBlocks)
+                            }
+                        }
+                        toolLoopDetector.record(name, parseToolParams(args.toString()),
+                            result = null, errorMessage = modelMessage, toolCallId = id)
+                        resultParts.add(AgentContentPart.ToolResult(
+                            id = id, name = name,
+                            content = modelMessage,
+                            isError = true,
+                        ))
+                        toolInputChunkRings.remove(id)
+                        return@withPermit
+                    }
+                    // [T-port-nested-json-string] A nested-schema argument
+                    // sent as JSON-in-a-string is decoded to what the
+                    // schema declares before preflight and execution (the
+                    // model's own call stays in history as it was sent).
+                    val args = agentTools.firstOrNull { it.name == name }?.coerceNestedJsonStrings(args) ?: args
+                    val argsStr = args.toString()
+                    val paramsMap = parseToolParams(argsStr)
+                    // Flip PENDING → RUNNING right before the execute dispatch so the UI
+                    // (tool pill spinner) shows the exact moment execution begins.
+                    val preIdx = allToolBlocks.indexOfFirst { it.id == id }
+                    if (preIdx >= 0 && allToolBlocks[preIdx].toolStatus == ToolBlockStatus.PENDING) {
+                        allToolBlocks[preIdx] = allToolBlocks[preIdx].copy(toolStatus = ToolBlockStatus.RUNNING)
+                        withContext(Dispatchers.Main) {
+                            updateAssistantMessage(assistantId, accumulatedText, true, allToolBlocks)
+                        }
+                    }
+
+                    // [FIX-261102-12] A call that comes back after the time
+                    // budget ended is not started, or it would hold the
+                    // wrap-up turn until the hard stop. It gets a result
+                    // like any other, and the next round is the wrap-up.
+                    if (helperConfig != null && com.openminis.app.agent.jobs.SubAgentBudgetClock.skipsTool(helperWrapUpRequested, helperWrapUpRevoked)) {
+                        AppLogger.info(TAG, "[delegate_task] turn=$turn $name ${id.take(16)} not started: the time budget is over")
+                        val blockIdxBudget = allToolBlocks.indexOfFirst { it.id == id }
+                        if (blockIdxBudget >= 0) {
+                            allToolBlocks[blockIdxBudget] = allToolBlocks[blockIdxBudget].copy(
+                                toolStatus = ToolBlockStatus.CANCELLED,
+                                durationMs = System.currentTimeMillis() - allToolBlocks[blockIdxBudget].startTimeMs,
+                            )
+                        }
+                        resultParts.add(AgentContentPart.ToolResult(
+                            id = id, name = name,
+                            content = com.openminis.app.agent.jobs.SubAgentTerminationRules.BUDGET_TOOL_NOT_STARTED,
+                            isError = true,
+                        ))
+                        withContext(Dispatchers.Main) {
+                            updateAssistantMessage(assistantId, accumulatedText, true, allToolBlocks)
+                        }
+                        return@withPermit
+                    }
+
+                    // Loop-detector check BEFORE execution. CRITICAL outcomes short-circuit
+                    // the call: synthesize an error result so the tool_use/tool_result pair
+                    // stays balanced and the LLM sees the block reason.
+                    // [T-scheduled-tool-prefill] A prefilled call is the
+                    // scheduler repeating a fixed command on purpose (the same
+                    // command every day is the point), not the model looping.
+                    // Exempt it from the pre-check so a long-lived follow-up
+                    // session cannot trip the same-args threshold on it.
+                    val precheck = if (com.openminis.app.scheduled.ScriptedToolTurn.isScriptedId(id)) {
+                        com.openminis.app.agent.LoopCheckResult.NONE
+                    } else {
+                        toolLoopDetector.check(name, paramsMap)
+                    }
+                    if (precheck.level == Level.CRITICAL) {
+                        val blockedMsg = precheck.message ?: "[LOOP BLOCKED] tool execution blocked"
+                        android.util.Log.w("ToolChain[VM]",
+                            "[turn=$turn] tool BLOCKED by loop detector name=$name msg=$blockedMsg")
+                        AppLogger.warning("ChatViewModel",
+                            "tool blocked by loop detector name=$name reason=$blockedMsg")
+                        val blockIdx = allToolBlocks.indexOfFirst { it.id == id }
+                        if (blockIdx >= 0) {
+                            val elapsed = System.currentTimeMillis() - allToolBlocks[blockIdx].startTimeMs
+                            allToolBlocks[blockIdx] = allToolBlocks[blockIdx].copy(
+                                toolStatus = ToolBlockStatus.FAILED,
+                                content = blockedMsg,
+                                durationMs = elapsed,
+                            )
+                        }
+                        // Record the blocked attempt so consecutive blocks still
+                        // count toward the unknown-tool / circuit-breaker windows.
+                        toolLoopDetector.record(name, paramsMap,
+                            result = null, errorMessage = blockedMsg, toolCallId = id)
+                        resultParts.add(AgentContentPart.ToolResult(
+                            id = id, name = name,
+                            content = blockedMsg,
+                            isError = true,
+                        ))
+                        return@withPermit
+                    }
+
+                    // Preflight: reject empty / missing-required-field tool calls
+                    // BEFORE the UI flips to RUNNING and BEFORE executeTool() does
+                    // any actual work. Mirrors iOS preflightValidateToolCall in
+                    // AIChatViewModel.swift. Synthesizes a tool_result error so the
+                    // model can self-correct on the next turn without us spawning
+                    // shells or touching the filesystem on `{}` args.
+                    val preflightError = preflightValidateToolCall(name, args, agentTools)
+                    if (preflightError != null) {
+                        val chunkRing: List<String> = toolInputChunkRings.remove(id) ?: emptyList()
+                        AppLogger.warning(
+                            "ToolPreflight",
+                            "BLOCKED tool=$name id=$id reason=\"$preflightError\" " +
+                                "argsKeys=[${args.keys().asSequence().toList().sorted().joinToString(",")}] " +
+                                "chunkCount=${chunkRing.size} " +
+                                "lastChunk=<<<${chunkRing.lastOrNull()?.take(500) ?: ""}>>>"
+                        )
+                        chunkRing.forEachIndexed { i, snap ->
+                            AppLogger.warning(
+                                "ToolPreflight",
+                                "  chunk[$i] bytes=${snap.toByteArray(Charsets.UTF_8).size} raw=<<<${snap.take(500)}>>>"
+                            )
+                        }
+                        // English literal — string resource lookup intentionally
+                        // avoided to keep this commit independent of any in-flight
+                        // strings.xml refactor in other sessions. Promote to a
+                        // localized R.string entry in a follow-up if needed.
+                        // [FIX-261129-02] OpenMinis#630. On a max_tokens turn the
+                        // empty / incomplete arguments are the output limit cutting
+                        // the JSON (ToolJsonRepair could not close it), not the
+                        // model leaving fields out: say so, with chunking advice,
+                        // instead of asking for the same oversized call again.
+                        val maxTokensRefusal = com.openminis.app.provider.ToolArgTruncation.maxTokensRefusal(
+                            name, dispatchFinishReason, preflightError, chunkRing.lastOrNull(),
+                        )
+                        if (maxTokensRefusal != null) {
+                            AppLogger.warning(
+                                "ToolPreflight",
+                                "[ToolRepair] REFUSED max_tokens-truncated call tool=$name id=$id finish=$dispatchFinishReason rawLen=${chunkRing.lastOrNull()?.length ?: 0}"
+                            )
+                        }
+                        val uiMessage = if (maxTokensRefusal != null) {
+                            com.openminis.app.provider.ToolArgTruncation.UI_MESSAGE
+                        } else {
+                            "Blocked invalid tool call"
+                        }
+                        // [FIX-261105-01] Raw <arg_key> markup in what the model
+                        // sent: tell it how to resend (only the error text changes).
+                        val modelMessage = maxTokensRefusal ?: com.openminis.app.agent.ToolArgMarkupHint.appending(
+                            "Error: Tool call rejected before execution. $preflightError The arguments your client sent were empty or missing required fields — re-issue the call with all required parameters filled in. Do not retry with the same empty arguments.",
+                            name, args, chunkRing.lastOrNull(),
+                        )
+                        val blockIdxPre = allToolBlocks.indexOfFirst { it.id == id }
+                        if (blockIdxPre >= 0) {
+                            val elapsedPre = System.currentTimeMillis() - allToolBlocks[blockIdxPre].startTimeMs
+                            allToolBlocks[blockIdxPre] = allToolBlocks[blockIdxPre].copy(
+                                toolStatus = ToolBlockStatus.FAILED,
+                                content = uiMessage,
+                                durationMs = elapsedPre,
+                            )
+                        }
+                        toolLoopDetector.record(
+                            toolName = name, params = paramsMap,
+                            result = null, errorMessage = modelMessage, toolCallId = id
+                        )
+                        resultParts.add(AgentContentPart.ToolResult(
+                            id = id, name = name,
+                            content = modelMessage,
+                            isError = true,
+                        ))
+                        withContext(Dispatchers.Main) {
+                            updateAssistantMessage(assistantId, accumulatedText, true, allToolBlocks)
+                        }
+                        return@withPermit
+                    }
+
+                    // [FIX-261025-05] A tool-only Stop marks only the calls
+                    // executing at that moment. One that was still waiting
+                    // for a slot or for an earlier writer in this batch
+                    // would start afterwards and run to completion, holding
+                    // the turn open. toolOnlyStopTurn stays set until this
+                    // batch's boundary, so it means "stopped during this
+                    // batch": do not start the call.
+                    if (toolOnlyStopTurn == turnGen) {
+                        AppLogger.info(TAG_STREAM, "[stop-tool] turn=$turn $name ${id.take(16)} not started: tools were stopped while it waited")
+                        val blockIdxStop = allToolBlocks.indexOfFirst { it.id == id }
+                        if (blockIdxStop >= 0) {
+                            allToolBlocks[blockIdxStop] = allToolBlocks[blockIdxStop].copy(
+                                toolStatus = ToolBlockStatus.CANCELLED,
+                                durationMs = System.currentTimeMillis() - allToolBlocks[blockIdxStop].startTimeMs,
+                            )
+                        }
+                        resultParts.add(AgentContentPart.ToolResult(
+                            id = id, name = name,
+                            content = ForegroundToolInterrupts.INTERRUPTED_RESULT,
+                            isError = true,
+                        ))
+                        withContext(Dispatchers.Main) {
+                            updateAssistantMessage(assistantId, accumulatedText, true, allToolBlocks)
+                        }
+                        return@withPermit
+                    }
+
+                    if (recovery?.handled != true && name != GoalMode.NAME) android.util.Log.d("ToolChain[VM]", "[turn=$turn] tool start")
+                    // [T-stop-choice] Registered so "Stop Current Tool Only"
+                    // can end this call alone. A shell is not cancelled but
+                    // has its process group killed, so it returns with its
+                    // partial output; a waiting delegation moves to the
+                    // background (delegateDetach) and is not interrupted.
+                    val isDelegation = name == com.openminis.app.agent.jobs.HelperRunner.TOOL_NAME
+                    if (guardedBatch) taskControl.claim(turnGen,id)
+                    if (!liveTurn.isLive(turnGen)) throw CancellationException("Inactive tool batch")
+                    val toolRun = foregroundTools.run(
+                        id, name,
+                        cancellable = name != "shell_execute" && !isDelegation,
+                        onInterrupted = { ToolExecutionResult(ForegroundToolInterrupts.INTERRUPTED_RESULT, false) },
+                    ) { executeTool(name, argsStr, id, allToolBlocks, assistantId, accumulatedText, turnGen) }
+                    val toolInterrupted = toolRun.interrupted && !isDelegation
+                    val result = if (toolInterrupted && toolRun.value.output != ForegroundToolInterrupts.INTERRUPTED_RESULT) {
+                        toolRun.value.copy(output = ForegroundToolInterrupts.withInterruptNote(toolRun.value.output), success = false)
+                    } else if (!toolInterrupted && !toolRun.value.success) {
+                        // [FIX-261105-01] A call that failed argument validation
+                        // while what the model sent carries raw <arg_key>/<arg_value>
+                        // markup is told how to resend it. Only the error text
+                        // changes - see ToolArgMarkupHint.
+                        val hinted = com.openminis.app.agent.ToolArgMarkupHint.appending(
+                            toolRun.value.output, name, args, toolInputChunkRings[id]?.lastOrNull(),
+                        )
+                        if (hinted == toolRun.value.output) toolRun.value else toolRun.value.copy(output = hinted)
+                    } else {
+                        toolRun.value
+                    }
+                    if (toolInterrupted) AppLogger.info(TAG_STREAM, "[stop-tool] turn=$turn $name ${id.take(16)} stopped by the user (tool only)")
+                    if (recovery?.handled != true && name != GoalMode.NAME) android.util.Log.d("ToolChain[VM]", "[turn=$turn] tool end")
+
+                    // Record post-execution. WARNING text is appended to the tool
+                    // result so the model sees it on its next turn. No block here —
+                    // CRITICAL only fires from check() and we already returned above.
+                    if (guardedBatch && (result.timedOut || toolInterrupted) && name !in setOf("file_read","read_image","memory_get",GoalMode.NAME,FreeHandContext.NAME)) {
+                        taskControl.uncertain(turnGen,id)
+                    }
+                    val errMsgForDetector = if (!result.success) result.output else null
+                    val postRecord = toolLoopDetector.record(
+                        toolName = name,
+                        params = paramsMap,
+                        result = if (result.success) result.output else null,
+                        errorMessage = errMsgForDetector,
+                        toolCallId = id,
+                    )
+                    val outputWithLoopWarning = if (postRecord.level == Level.WARNING && postRecord.message != null) {
+                        AppLogger.debug("ChatViewModel",
+                            "appending loop-warning to tool result name=$name key=${postRecord.warningKey}")
+                        "${result.output}\n\n${postRecord.message}"
+                    } else {
+                        result.output
+                    }
+                    // [T-tool-title-reminder] Same channel as the loop warning:
+                    // the detector counts titled calls with no tool_title and
+                    // hands back the soft reminder on the 1st, 11th, 21st… of them,
+                    // or the wrong-key note on every call that used `title`.
+                    val titleNote = toolLoopDetector.recordToolTitle(args, name in titledTools)
+                    val outputForLLM = if (titleNote != null) {
+                        val why = if (titleNote == ToolTitleReminder.WRONG_KEY_TEXT) "used title instead of tool_title" else "came back without tool_title"
+                        Log.i(TAG, "[ToolTitleReminder] $name $why — soft reminder appended")
+                        ToolTitleReminder.appending(outputWithLoopWarning, titleNote)
+                    } else {
+                        outputWithLoopWarning
+                    }
+
+                    val blockIdx = allToolBlocks.indexOfFirst { it.id == id }
+                    if (blockIdx >= 0) {
+                        val elapsed = System.currentTimeMillis() - allToolBlocks[blockIdx].startTimeMs
+                        // Keep live-streamed content if it has more data than the truncated result.
+                        // T263: takeLast(80) was applied uniformly, but it was sized for
+                        // shell_execute (long stdout streams where the tail is what
+                        // matters). For tools whose first line carries metadata —
+                        // file_read's `[path | N bytes | M lines | showing A-B of M]`
+                        // banner, file_write/file_edit confirmations, memory_* /
+                        // browser_use structured headers — clipping the head dropped
+                        // the banner entirely. iOS routes file_read through a
+                        // dedicated branch (AIChatViewModel.swift:5229) and avoids
+                        // this; mirror that intent by gating the trim to shell_execute.
+                        val existingContent = allToolBlocks[blockIdx].content
+                        val resultContent = if (name == "shell_execute") {
+                            result.output.lines().takeLast(80).joinToString("\n")
+                        } else {
+                            result.output
+                        }
+                        val finalContent = if (existingContent.length > resultContent.length) existingContent else resultContent
+                        // [T-truncated-args-visibility #119] A call built from
+                        // truncated args must not render as a clean success — that
+                        // silence is the reported bug. Show it with the same weight
+                        // as the blocked path. Mirrors iOS ConcurrentTools.
+                        val finalStatus = when {
+                            toolInterrupted -> ToolBlockStatus.CANCELLED
+                            // [T-p2-background-helper] A background delegation returned
+                            // `status: running`: the block stays RUNNING so the tool bar
+                            // treats it as active; the completion hook flips it later.
+                            name == com.openminis.app.agent.jobs.HelperRunner.TOOL_NAME &&
+                                com.openminis.app.agent.jobs.HelperRunner.isRunningPayload(result.output) -> ToolBlockStatus.RUNNING
+                            result.success && truncationRepairTag != null -> ToolBlockStatus.FAILED
+                            result.success -> ToolBlockStatus.SUCCESS
+                            result.timedOut -> ToolBlockStatus.TIMEOUT
+                            else -> ToolBlockStatus.FAILED
+                        }
+                        // T-bg-overlay phase 1: tool finished — drop the
+                        // notification's indeterminate progress bar so the
+                        // user can tell streaming has paused (LLM step) vs
+                        // a tool is in flight.
+                        // [T-overlay-glyph-typed-outcome] Pass the typed
+                        // outcome so the bg overlay glyph reflects the real
+                        // SUCCESS / TIMEOUT / FAILED result instead of
+                        // text-sniffing the stale "Running: foo" status.
+                        val toolOutcome = when (finalStatus) {
+                            ToolBlockStatus.SUCCESS -> com.openminis.app.service.ToolOutcome.Success
+                            ToolBlockStatus.TIMEOUT -> com.openminis.app.service.ToolOutcome.Timeout
+                            ToolBlockStatus.FAILED -> com.openminis.app.service.ToolOutcome.Error
+                            ToolBlockStatus.CANCELLED -> com.openminis.app.service.ToolOutcome.Cancelled
+                            else -> com.openminis.app.service.ToolOutcome.Unknown
+                        }
+                        SessionActivityTracker.clearToolRunning(toolOutcome)
+                        android.util.Log.d("ToolChain[VM]", "[turn=$turn] block[$blockIdx] status→$finalStatus title=${result.toolTitle} contentLen=${finalContent.length}")
+                        allToolBlocks[blockIdx] = allToolBlocks[blockIdx].copy(
+                            toolStatus = finalStatus,
+                            content = finalContent,
+                            toolTitle = result.toolTitle.ifEmpty { allToolBlocks[blockIdx].toolTitle },
+                            durationMs = elapsed,
+                            browserURL = result.pageURL ?: allToolBlocks[blockIdx].browserURL,
+                            imageFilePath = result.imageFilePath ?: allToolBlocks[blockIdx].imageFilePath,
+                        )
+                    }
+
+                    // [T-truncated-args-visibility #119] Tell the MODEL its own
+                    // arguments were altered. Writes never reach here (refused
+                    // above); this covers the tools we still run repaired, where the
+                    // model would otherwise assume the args it emitted were the args
+                    // that ran. Mirrors iOS ConcurrentTools.
+                    val outputForLLMWithNote = if (truncationRepairTag != null) {
+                        outputForLLM + "\n\n<system-reminder>The argument stream for this call was " +
+                            "truncated in transit and auto-closed by the client (repair strategy: " +
+                            "$truncationRepairTag) before execution. The arguments actually used may be " +
+                            "incomplete — verify the result and re-issue the call with complete " +
+                            "arguments if anything is missing.</system-reminder>"
+                    } else {
+                        outputForLLM
+                    }
+
+                    resultParts.add(ToolResultWrap.part(id, name, outputForLLMWithNote, result))
+                        } finally {
+                            SessionActivityTracker.toolFinished()
+                        }
+                    }
+                    if (guardedBatch) {
+                        synchronized(slotResults) { slotResults[slotIndex] = resultParts }
+                        taskControl.commitSlot(turnGen,id,synchronized(slotResults) { slotResults.copyOf() },emptyMap())
+                    } else slotResults[slotIndex] = resultParts
+                    driver?.result(id, resultParts)
+                }.also { slotJobs[slotIndex] = it }
+            }.awaitAll()
+        }
+        // Flatten in tool_use order, never completion order.
+        for (parts in slotResults) parts?.let { resultParts.addAll(it) }
+
+        // Update UI with tool statuses. Mark as awaiting the next model
+        // response so "Minis is thinking" shows during the network gap
+        // between tool results being sent and the next turn's first chunk.
+        // Mirrors iOS isAwaitingModelResponse.
+        withContext(Dispatchers.Main) {
+            updateAssistantMessage(
+                assistantId, accumulatedText, true, allToolBlocks,
+                isAwaitingModelResponse = true,
+            )
+        }
+
+        // Persist the assistant+tools turn (with full input JSON and thinking).
+        // Capture the persisted DB id so we can back-fill agentHistory's last
+        // assistant entry — compact-marker boundary resolution depends on it.
+        val turnParts = buildTurnParts(allToolBlocks, turnStartBlockIndex, toolInputMap)
+        val blockMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
+        val assistantDbId = earlyRow ?: persistAssistantTurn(turnParts, lastUsage, turnReasoningContent, blockMeta, uiAssistantId = assistantId, streamMs = turnStreamMs, recoveryRow = savedTextRow)
+        if (earlyRow != null) {
+            val finalParts = buildAssistantPartsJson(turnParts,blockMeta)
+            check(finalParts.length <= ChatRepository.MAX_MESSAGE_PARTS_JSON_LENGTH)
+            chatRepository.updateMessageParts(earlyRow,finalParts)
+        }
+        if (assistantDbId != null) {
+            val lastIdx = agentHistory.indexOfLast { it.role == LLMMessage.Role.ASSISTANT && it.dbMessageId == null }
+            if (lastIdx >= 0) {
+                agentHistory[lastIdx] = agentHistory[lastIdx].copy(dbMessageId = assistantDbId)
+            }
+        }
+
+        // Persist tool results as user-role message (mirrors iOS)
+        // [T-tool-duration-persist] Each call's measured time rides with its result.
+        val toolResultDbId = if (guardedBatch) taskControl.completeTools(turnGen,resultParts,blockMeta.mapValues { it.value.durationMs })
+            else persistToolResultMessage(resultParts, blockMeta.mapValues { it.value.durationMs })
+        if (resultParts.any { it is AgentContentPart.ToolResult && it.isError }) taskControl.pause("工具未成功，自动续跑已暂停。")
+        // [T-port-user-ask-recovery] Their questions are delivered: drop the records.
+        com.openminis.app.agent.userask.UserAskCenter.markDelivered(
+            resultParts.filterIsInstance<AgentContentPart.ToolResult>().map { it.id },
+        )
+
+        // Add tool results to history
+        agentHistory.add(ToolResultWrap.historyMessage(resultParts, toolResultDbId))
+
+    }
+
+    private suspend fun settleManagedFailure(
+        turnGen: Long, turn: Int, recovery: RecoveryContext?, actual: Throwable, managedGoal: Boolean,
+        rateLimitRetried: Boolean, turnTextSb: StringBuilder, allToolBlocks: MutableList<AssistantBlock>,
+        turnStartBlockIndex: Int, assistantId: String, accumulatedText: String,
+    ) {
+        kotlin.coroutines.coroutineContext.ensureActive()
+        if (!liveTurn.isLive(turnGen)) throw CancellationException("Stopped")
+        val limited = actual as? LLMError.RateLimited
+        val seconds = limited?.sameModelRetryDelaySec
+        if (!rateLimitRetried && recovery != null && !managedGoal && seconds != null && recovery.canRetryAfter(seconds)) {
+            taskControl.network(turnGen,"服务限流，等待 $seconds 秒后重试")
+            try { kotlinx.coroutines.delay(seconds * 1000L) } finally { taskControl.network(turnGen,null) }
+            if (!liveTurn.isLive(turnGen)) throw CancellationException("Stopped")
+            return
+        }
+        val partial = turnTextSb.toString()
+        val phase = when {
+            actual is LLMError.InvalidApiKey -> "auth"
+            actual is LLMError.RateLimited -> "rate"
+            actual is LLMError.ProviderError && actual.httpStatus in listOf(400,413,422) -> "rejected"
+            recovery?.manualReason == RecoveryContext.SECURITY -> "security"
+            partial.isNotEmpty() -> "partial"
+            recovery?.definitelyUnsent == true -> "unsent"
+            else -> "uncertain"
+        }
+        val interruption = taskControl.failed(turnGen,phase,partial)
+        if (!liveTurn.isLive(turnGen)) throw CancellationException("Stopped")
+        if (partial.isNotBlank()) {
+            agentHistory.add(LLMMessage(role=LLMMessage.Role.ASSISTANT, content=partial,
+                contentParts=listOf(AgentContentPart.Text(partial)),dbMessageId=interruption.row.ifBlank { null }))
+        }
+        while (allToolBlocks.size > turnStartBlockIndex) allToolBlocks.removeAt(allToolBlocks.lastIndex)
+        if (partial.isNotEmpty()) allToolBlocks.add(AssistantBlock(id="partial_${turnGen}_$turn",kind="text",content=partial))
+        withContext(Dispatchers.Main) {
+            if (liveTurn.isLive(turnGen)) {
+                updateAssistantMessage(assistantId, accumulatedText + partial,false,allToolBlocks)
+                markLiveInterruption()
+                _canResume.value = false
+            }
+        }
+        val detail = when (actual) {
+            is LLMError.InvalidApiKey -> "认证或授权失败，请检查提供商设置。"
+            is LLMError.RateLimited -> "服务正在限流，请稍后再试。"
+            is LLMError.ProviderError -> if (actual.httpStatus in listOf(400,413,422)) "参数或上下文被服务拒绝，请检查输入。" else interruption.text
+            else -> interruption.text
+        }
+        throw LLMError.ProviderError(detail)
+    }
+
+    private fun logTurnShape(provider: LLMProvider) {
+    AppLogger.info(TAG_STREAM, "runAgentLoop ENTER provider=${provider.javaClass.simpleName} historySize=${agentHistory.size}")
+    // [T-android-mem-probe-trust] Send-path context shape. The existing
+    // `messages-shape` probe only runs on session LOAD, so the 2026-08-15
+    // log described the session as it was opened, never as it was sent —
+    // and the send is where the memory goes. `historySize` alone says
+    // nothing about payload: 17 messages carrying a 100 KB tool_result each
+    // is a very different request from 1500 short ones. Logged once per
+    // agent loop (not per turn) to stay cheap; the walk is O(parts) over
+    // already-resident strings.
+    runCatching {
+        var chars = 0L
+        var maxOne = 0
+        var toolResults = 0
+        var images = 0
+        var imageBytes = 0L
+        var audioChars = 0L
+        var biggestRole = ""
+        for (m in agentHistory) {
+            var perMsg = m.content.length
+            for (p in m.contentParts) {
+                when (p) {
+                    is AgentContentPart.ToolResult -> {
+                        perMsg += p.content.length
+                        toolResults++
+                        // Inline image bytes never reach the char count, so
+                        // track them separately — an image-heavy request is
+                        // a different failure shape from a text-heavy one.
+                        p.imageData?.let { images++; imageBytes += it.size }
+                    }
+                    is AgentContentPart.Text -> perMsg += p.text.length
+                    is AgentContentPart.ImageData -> { images++; imageBytes += p.data.size }
+                    else -> {}
+                }
+            }
+            for (a in m.audioParts) audioChars += a.base64Data.length
+            images += m.imageParts.size
+            chars += perMsg
+            if (perMsg > maxOne) { maxOne = perMsg; biggestRole = m.role.name }
+        }
+        AppLogger.info(
+            TAG_STREAM,
+            "[CtxShape] historySize=${agentHistory.size} totalChars=$chars " +
+                "maxMsgChars=$maxOne maxMsgRole=$biggestRole toolResultParts=$toolResults " +
+                "imageParts=$images imageBytes=$imageBytes audioB64Chars=$audioChars " +
+                "approxTokens=${chars / 4} " +
+                "${com.openminis.app.diagnostics.MemorySnapshot.capture().toLogString()}",
+        )
+    }
+    // [T-android-queued-message-interrupt-on-toolclose] `assistantId` is
+    // normally a single message id for the whole agent loop (iOS-parity:
+    // multiple tool/text turns folded into one bubble). It is reassigned
+    // ONLY when a queued mid-loop prompt is injected as a new turn: the
+    // just-finished bubble is sealed and a fresh assistantId starts so the
+    // queued user message renders BETWEEN them. `allToolBlocks` and
+    // `accumulatedText` are also reset at that point so the new bubble
+    // starts empty and `buildTurnParts(allToolBlocks, turnStartBlockIndex,
+    // toolInputMap)` continues to slice only the current turn's blocks
+    // (turnStartBlockIndex is captured at iteration start to 0 after reset).
+    }
+
     private suspend fun runAgentLoopBody(
         provider: LLMProvider,
         systemPrompt: String?,
@@ -11901,65 +12727,10 @@ class ChatViewModel(
         prefill: List<com.openminis.app.scheduled.PrefilledToolCall>,
         turnGen: Long,
         driver: CoreRun?,
+        recoveryOptions: RecoveryOptions,
+        interactive: Boolean,
     ) {
-        AppLogger.info(TAG_STREAM, "runAgentLoop ENTER provider=${provider.javaClass.simpleName} historySize=${agentHistory.size}")
-        // [T-android-mem-probe-trust] Send-path context shape. The existing
-        // `messages-shape` probe only runs on session LOAD, so the 2026-08-15
-        // log described the session as it was opened, never as it was sent —
-        // and the send is where the memory goes. `historySize` alone says
-        // nothing about payload: 17 messages carrying a 100 KB tool_result each
-        // is a very different request from 1500 short ones. Logged once per
-        // agent loop (not per turn) to stay cheap; the walk is O(parts) over
-        // already-resident strings.
-        runCatching {
-            var chars = 0L
-            var maxOne = 0
-            var toolResults = 0
-            var images = 0
-            var imageBytes = 0L
-            var audioChars = 0L
-            var biggestRole = ""
-            for (m in agentHistory) {
-                var perMsg = m.content.length
-                for (p in m.contentParts) {
-                    when (p) {
-                        is AgentContentPart.ToolResult -> {
-                            perMsg += p.content.length
-                            toolResults++
-                            // Inline image bytes never reach the char count, so
-                            // track them separately — an image-heavy request is
-                            // a different failure shape from a text-heavy one.
-                            p.imageData?.let { images++; imageBytes += it.size }
-                        }
-                        is AgentContentPart.Text -> perMsg += p.text.length
-                        is AgentContentPart.ImageData -> { images++; imageBytes += p.data.size }
-                        else -> {}
-                    }
-                }
-                for (a in m.audioParts) audioChars += a.base64Data.length
-                images += m.imageParts.size
-                chars += perMsg
-                if (perMsg > maxOne) { maxOne = perMsg; biggestRole = m.role.name }
-            }
-            AppLogger.info(
-                TAG_STREAM,
-                "[CtxShape] historySize=${agentHistory.size} totalChars=$chars " +
-                    "maxMsgChars=$maxOne maxMsgRole=$biggestRole toolResultParts=$toolResults " +
-                    "imageParts=$images imageBytes=$imageBytes audioB64Chars=$audioChars " +
-                    "approxTokens=${chars / 4} " +
-                    "${com.openminis.app.diagnostics.MemorySnapshot.capture().toLogString()}",
-            )
-        }
-        // [T-android-queued-message-interrupt-on-toolclose] `assistantId` is
-        // normally a single message id for the whole agent loop (iOS-parity:
-        // multiple tool/text turns folded into one bubble). It is reassigned
-        // ONLY when a queued mid-loop prompt is injected as a new turn: the
-        // just-finished bubble is sealed and a fresh assistantId starts so the
-        // queued user message renders BETWEEN them. `allToolBlocks` and
-        // `accumulatedText` are also reset at that point so the new bubble
-        // starts empty and `buildTurnParts(allToolBlocks, turnStartBlockIndex,
-        // toolInputMap)` continues to slice only the current turn's blocks
-        // (turnStartBlockIndex is captured at iteration start to 0 after reset).
+        logTurnShape(provider)
         var assistantId = "assistant_${System.currentTimeMillis()}"
         liveTurn.markAssistant(turnGen, assistantId)
         // [T-android-concurrent-tools] Synchronized because the tool-dispatch
@@ -12011,34 +12782,19 @@ class ChatViewModel(
         // pace while still avoiding the per-token recompose storm.
         var lastUiUpdateMs = 0L
         var lastFlushedLen = 0
-        // T307: per-delta String += chunk.text on Pixel-class heaps was O(n²)
-        // — every SSE chunk allocated a fresh String the size of turnText so
-        // far, then GC walked the entire char[]. DeepSeek V4 emitting long
-        // multilingual + emoji turns blew past the 256 MB heap on Pixel 4a,
-        // showing up as `AbstractStringBuilder.append:548` in
-        // `ChatViewModel$runAgentLoop$5.emit`. Switch the three hot per-delta
-        // accumulators (`pendingChunkText`, `turnText`, and the trailing
-        // text-block's growing `content`) to StringBuilder so growth is
-        // amortised O(n). Cross-turn `accumulatedText` is unaffected — it
-        // grows per turn, not per delta.
-        val pendingChunkSb = StringBuilder()
+        // A length watermark suffices for the tail; no third copy of every chunk.
         // T256 tier 2: per-tool-kind input-delta gates. file_write/file_edit
         // pills churn JSON the user can't read anyway — 1Hz update is plenty;
         // other tools get 5Hz so command/url previews stay legible.
         var lastFileToolInputMs = 0L
         var lastOtherToolInputMs = 0L
-        fun textDeltaThrottleMs(len: Int): Long = when {
-            len < 500     -> 150L
-            len < 2_000   -> 300L
-            len < 32_000  -> 500L
-            len < 64_000  -> 1_000L
-            len < 128_000 -> 1_500L
-            else          -> 2_000L
-        }
-
         // [T-android-switch-model-next-request] The prompt this loop sends. A
         // var only for the mid-turn switch: the Claude Code OAuth prefix is
         // the one provider-specific part of it.
+        var goalReminder: String? = null
+        var goalContinuation = false
+        var previousGoalPrompt = ""
+        val managedGoal = taskControl.active(turnGen)
         var loopSystemPrompt = systemPrompt
         var measuredPrompt: String? = null
         var measuredTools: List<AgentToolDefinition>? = null
@@ -12197,6 +12953,13 @@ class ChatViewModel(
         // prefill re-arms it (see the injectQueuedPromptsAsNewTurn call site).
         var pendingScriptedTurn: com.openminis.app.scheduled.ScriptedToolTurn? = scriptedTurnFor(prefill)
         for (turn in 0 until turnCap) {
+            if (!liveTurn.isLive(turnGen)) throw CancellationException("Stopped before next request")
+            if (goalContinuation && (!taskControl.active(turnGen) || _promptQueue.value.isNotEmpty() || !appInForeground())) {
+                taskControl.pause("有新消息或已切到后台，自动续跑暂停。")
+                loopExitedNormally = true
+                break
+            }
+
             // [stop-diag] Every iteration is one model request; turn>0 means the
             // previous turn's tool results were judged worth sending on.
             AppLogger.info(TAG_STREAM, "[stop-diag] turn=$turn START sid=$activeSessionId — requesting the model")
@@ -12422,7 +13185,15 @@ class ChatViewModel(
             // request; measure them for this iteration (the helper wrap-up path
             // drops the tools) so the guards and the calibration pair see the
             // real fixed share.
-            val fixedTools = if (helperWrapUpInjected) emptyList() else agentTools
+            val goalPrompt = if (taskControl.active(turnGen) && !taskControl.shouldWrap(turnGen))
+                taskControl.goal.value?.let { GoalMode.prompt(it) }.orEmpty() else ""
+            if (goalPrompt != previousGoalPrompt) {
+                val host = systemPromptFor(currentProvider, systemPrompt)
+                loopSystemPrompt = if (goalPrompt.isEmpty()) host else host.orEmpty() + "\n\n" + goalPrompt
+                previousGoalPrompt = goalPrompt
+            }
+            val goalWrapUp = managedGoal && taskControl.shouldWrap(turnGen) && _promptQueue.value.isEmpty()
+            val fixedTools = if (helperWrapUpInjected || goalWrapUp) emptyList() else agentTools
             if (measuredTools !== fixedTools || measuredPrompt !== loopSystemPrompt) {
                 contextFixedTokens = ContextSizeMeter.estimateFixedTokens(loopSystemPrompt, fixedTools)
                 measuredPrompt = loopSystemPrompt
@@ -12648,11 +13419,14 @@ class ChatViewModel(
             // text block — which may NOT be the last block once trailing
             // content arrived after tool_calls; ordered mode keeps the
             // original trailing-block behaviour.
-            fun materializeActiveTextBlock() {
+            fun materializeActiveTextBlock(turnSnapshot: String) {
                 val sb = currentTextBlockSb ?: return
                 val idx = if (currentProvider.streamTextIsMonolithic) turnTextBlockIdx else allToolBlocks.lastIndex
                 if (idx >= 0 && idx < allToolBlocks.size && allToolBlocks[idx].kind == "text") {
-                    allToolBlocks[idx] = allToolBlocks[idx].copy(content = sb.toString())
+                    // A single text block spans the entire turn in the common case.
+                    // Ordered multi-block providers still get a distinct per-block string.
+                    val text = if (sb.length == turnSnapshot.length) turnSnapshot else sb.toString()
+                    allToolBlocks[idx] = allToolBlocks[idx].copy(content = text)
                 }
             }
             val turnThinking = ThinkingStreamBuffer("thinking_$turn")
@@ -12723,7 +13497,7 @@ class ChatViewModel(
             // unused call here sized it from the PREVIOUS turn's reported input
             // and logged that number — field log: "dynamicMaxTokens: 8730" while
             // the request went out with 16384. Removed.
-            driver?.model(if (helperWrapUpInjected) emptyList() else agentTools)
+            driver?.model(fixedTools)
             val toolCalls = mutableListOf<Triple<String, String, JSONObject>>() // id, name, args
             // [T-android-gemini3-thoughtsig / #179] toolCallId -> Gemini 3.x
             // thoughtSignature for this turn's calls (null for other providers).
@@ -12773,6 +13547,21 @@ class ChatViewModel(
             // Stream the response — with auto-retry on transient errors, then fallback.
             // callbackFlow wraps throws into CancellationException(cause=LLMError),
             // so we catch at collect level and unwrap.
+            var savedTextRow: String? = null
+            var lastCheckpoint = android.os.SystemClock.elapsedRealtime()
+            var checkpointChars = 0
+            val managed = interactive && !isHelper && pendingScriptedTurn == null &&
+                (recoveryOptions.retry || recoveryOptions.observe || recoveryOptions.checkpoint || managedGoal || taskControl.hasCheckpoint(turnGen)) &&
+                currentProvider is com.openminis.app.provider.openai.OpenAIProvider &&
+                !com.openminis.app.provider.openai.OpenAIProvider.isCodexImageModelId(currentProvider.model.id)
+            val extraGoalRequest = goalContinuation
+            val recovery = if (managed) RecoveryContext(
+                onStatus = { taskControl.network(turnGen,it) }, observe = recoveryOptions.observe,
+                retry = recoveryOptions.retry && !goalContinuation, appContext = context.applicationContext,
+                permitted = { liveTurn.isLive(turnGen) && (!extraGoalRequest ||
+                    taskControl.active(turnGen) && _promptQueue.value.isEmpty() && appInForeground()) },
+            ) else null
+            if (managed) taskControl.startCall(turnGen)
             var collectDone = false
             var retryAttempt = 0  // per-turn auto-retry counter (resets on each new turn)
             // [FIX-261029-08] What started this turn's re-sends, so a 429 that
@@ -12882,6 +13671,15 @@ class ChatViewModel(
                     // Keep a publisher failure local to this attempt so the outer
                     // retry/error handler can still suspend and drain its complete tail.
                     withThinkingStreamAttempt {
+                    var tailJob: Job? = null
+                    val replyTail = ReplyTail()
+                    var checkThinkingStatus = true
+                    fun detachTail() {
+                        tailJob?.cancel()
+                        tailJob = null
+                        replyTails.remove(thinkingAssistantId, replyTail)
+                        replyTail.reset()
+                    }
                     try {
                     // [T-scheduled-tool-prefill] A prefilled turn streams the
                     // calls that were decided ahead of time instead of asking the
@@ -12948,6 +13746,9 @@ class ChatViewModel(
                         // tool-less wrap-up turn, which is ending anyway.
                         lastSentImages = requestContext.diagnostics.sentImages
                         var requestMessages = requestContext.messages
+                        goalReminder?.let { requestMessages = QueuedCallbackReminder.inject(requestMessages, it) }
+                        if (goalWrapUp) requestMessages = requestMessages + LLMMessage(LLMMessage.Role.USER,
+                            "<system-reminder>本轮工具阶段已结束。请只总结已核实的结果、依据或阻碍，不要再执行工具。是否继续由用户或宿主决定。</system-reminder>")
                         if (!helperWrapUpInjected) {
                             val reminder = callbackReminder ?: QueuedCallbackReminder.plan(_promptQueue.value)
                             if (reminder != null) {
@@ -12968,10 +13769,11 @@ class ChatViewModel(
                         // its first byte (1.2 s per 1000 tokens, up to 600 s).
                         (currentProvider as? com.openminis.app.provider.openai.OpenAIProvider)
                             ?.expectedPromptTokens = dispatchInputTokens
-                        currentProvider.streamMessage(
+                        if (goalContinuation && (!taskControl.active(turnGen) || _promptQueue.value.isNotEmpty() || !appInForeground())) throw CancellationException("Paused before goal continuation")
+                        val requestFlow = currentProvider.streamMessage(
                             requestMessages,
                             loopSystemPrompt, dynamicMaxTokens(currentProvider, dispatchInputTokens),
-                            tools = if (helperWrapUpInjected) emptyList() else agentTools,
+                            tools = fixedTools,
                             // [T-switch-model-thinking-gate] Gate on the provider that
                             // serves THIS turn. selectEntry swaps the class-level
                             // currentModel mid-turn while the turn keeps its local
@@ -12979,9 +13781,11 @@ class ChatViewModel(
                             // NEW model's reasoning decision to the OLD model.
                             thinkingLevel = if (currentProvider.model.supportsReasoning == true) _thinkingLevel.value else ThinkingLevel.OFF,
                         )
+                        if (recovery == null) requestFlow else requestFlow.flowOn(Dispatchers.IO + recovery)
                     }
                     attemptUsage = null
                     turnChunks.collect { chunk ->
+                if (!liveTurn.isLive(turnGen)) throw CancellationException("Obsolete stream")
                 // [T-STALL-DIAG] Mark first byte back from the provider and log
                 // the time-to-first-chunk once per turn.
                 if (firstChunkSeen.compareAndSet(false, true)) {
@@ -13015,12 +13819,16 @@ class ChatViewModel(
                     headersAtMs = android.os.SystemClock.elapsedRealtime()
                     firstTokenWaitJob?.cancel()
                     firstTokenWaitJob = viewModelScope.launch {
-                        while (!firstContentSeen.get()) {
+                        while (!firstContentSeen.get() && liveTurn.isLive(turnGen)) {
                             val waited = ((android.os.SystemClock.elapsedRealtime() - headersAtMs) / 1000).toInt()
-                            if (waited >= FIRST_TOKEN_HINT_AFTER_S) _firstTokenWait.value = diagSid to waited
+                            if (waited >= FIRST_TOKEN_HINT_AFTER_S) _firstTokenWait.update { old ->
+                                if (!firstContentSeen.get() && liveTurn.isLive(turnGen)) diagSid to waited else old
+                            }
                             kotlinx.coroutines.delay(1_000L)
                         }
                     }
+                } else if (!ReplyMetrics.progress(chunk)) {
+                    // Usage-only or empty frames do not finish the first-response wait.
                 } else if (firstContentSeen.compareAndSet(false, true)) {
                     firstTokenWaitJob?.cancel()
                     _firstTokenWait.value = null
@@ -13037,6 +13845,21 @@ class ChatViewModel(
                 // Freeze the complete thinking prefix before any text/tool/status event.
                 // The same drain runs after collect and before error/retry handling.
                 if (chunk !is LLMStreamChunk.ThinkingDelta) flushThinking()
+                // Seal before a thinking/tool event can change the target text block.
+                // Usage-only events don't publish message text and need no extra work.
+                if ((chunk is LLMStreamChunk.ThinkingDelta || chunk is LLMStreamChunk.ToolCallComplete ||
+                        chunk is LLMStreamChunk.ToolInputDelta || chunk is LLMStreamChunk.Finished) &&
+                    turnTextSb.length > lastFlushedLen) {
+                    val snap = turnTextSb.toString()
+                    materializeActiveTextBlock(snap)
+                    lastFlushedLen = snap.length
+                    lastUiUpdateMs = android.os.SystemClock.elapsedRealtime()
+                    withContext(Dispatchers.Main) {
+                        detachTail()
+                        updateAssistantMessage(assistantId, if (accumulatedText.isEmpty()) snap else accumulatedText + snap,
+                            true, allToolBlocks, pacedText = true)
+                    }
+                }
                 when (chunk) {
                     is LLMStreamChunk.ThinkingDelta -> {
                         // Register atomically with Stop's removal. A late collector must
@@ -13048,6 +13871,7 @@ class ChatViewModel(
                         }
                         if (thinkingStreamBuffers[thinkingAssistantId] !== turnThinking) return@collect
                         turnThinking.append(chunk.text)
+                        checkThinkingStatus = true
                         thinkingSinceBoundary = true
                         // [T-android-live-update-content] Surface the
                         // thinking phase to the FGS notification / overlay.
@@ -13090,9 +13914,13 @@ class ChatViewModel(
                             _stopStaleReadAloud.tryEmit(Unit)
                         }
                         // Mark thinking block as done when text starts flowing
-                        val thinkIdx = allToolBlocks.indexOfFirst { it.kind == "thinking" && it.id == "thinking_$turn" }
-                        if (thinkIdx >= 0 && allToolBlocks[thinkIdx].toolStatus != ToolBlockStatus.SUCCESS) {
-                            allToolBlocks[thinkIdx] = allToolBlocks[thinkIdx].copy(toolStatus = ToolBlockStatus.SUCCESS)
+                        // The thinking status can change only after new reasoning arrives.
+                        if (checkThinkingStatus) {
+                            val thinkIdx = allToolBlocks.indexOfLast { it.kind == "thinking" && it.id == turnThinking.blockId }
+                            if (thinkIdx >= 0 && allToolBlocks[thinkIdx].toolStatus != ToolBlockStatus.SUCCESS) {
+                                allToolBlocks[thinkIdx] = allToolBlocks[thinkIdx].copy(toolStatus = ToolBlockStatus.SUCCESS)
+                            }
+                            checkThinkingStatus = false
                         }
                         // T307: append-only on the StringBuilder; .toString()
                         // is taken once below at flush time, not per delta.
@@ -13105,7 +13933,9 @@ class ChatViewModel(
                         // block and materialise via .toString() only on flush.
                         val lastIdx = allToolBlocks.lastIndex
                         val monolithic = currentProvider.streamTextIsMonolithic
-                        val activeSb = if (monolithic && turnTextBlockIdx >= 0 && currentTextBlockSb != null) {
+                        val newRun = currentTextBlockSb == null || (if (monolithic) turnTextBlockIdx < 0
+                            else lastIdx < 0 || allToolBlocks[lastIdx].kind != "text")
+                        if (monolithic && turnTextBlockIdx >= 0 && currentTextBlockSb != null) {
                             // [T-android-tool-splits-reply-fix] Chat Completions
                             // content is ONE string per response — a content
                             // delta arriving after tool_calls deltas (qwen
@@ -13114,7 +13944,7 @@ class ChatViewModel(
                             // fabricating a post-tool text block, which split
                             // sentences mid-word in the chat UI. Scope: this
                             // streamed response only (see turnTextBlockIdx).
-                            if (!loggedPostToolTextMerge &&
+                            if (!loggedPostToolTextMerge && lastIdx > turnTextBlockIdx &&
                                 allToolBlocks.subList(turnTextBlockIdx + 1, allToolBlocks.size).any { it.kind == "tool_use" }
                             ) {
                                 loggedPostToolTextMerge = true
@@ -13124,10 +13954,8 @@ class ChatViewModel(
                                 )
                             }
                             currentTextBlockSb!!.append(chunk.text)
-                            currentTextBlockSb!!
                         } else if (!monolithic && lastIdx >= 0 && allToolBlocks[lastIdx].kind == "text" && currentTextBlockSb != null) {
                             currentTextBlockSb!!.append(chunk.text)
-                            currentTextBlockSb!!
                         } else {
                             // New text run — either first text after a tool_use/thinking
                             // break, or first text in this turn. Open a fresh block AND
@@ -13159,36 +13987,55 @@ class ChatViewModel(
                             } else {
                                 allToolBlocks.add(block)
                             }
-                            freshSb
                         }
-                        // T94 fix 2 + T256: tiered text-delta throttle. Mutate local
-                        // state every delta (above) so block boundaries stay correct
-                        // for ToolUseStart / ToolInputDelta which read allToolBlocks
-                        // directly. Only push to _messages when the length-aware gate
-                        // opens (or a newline lands during a short reply). Pending
-                        // text lives in `pendingChunkSb` so the stream-end final
-                        // flush at line ~3580 can drain it.
-                        pendingChunkSb.append(chunk.text)
+                        // Coalesce only immutable display snapshots. Full text is retained.
                         val len = turnTextSb.length
-                        val unflushed = len - lastFlushedLen
-                        val throttle = textDeltaThrottleMs(len)
-                        val newlineFlush = len < 5_000 && chunk.text.contains('\n') && unflushed >= 50
-                        val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastUiUpdateMs >= throttle || newlineFlush) {
+                        val nowMs = android.os.SystemClock.elapsedRealtime()
+                        if (!newRun && chunk.text.isNotEmpty()) {
+                            val blockId = allToolBlocks[if (monolithic) turnTextBlockIdx else allToolBlocks.lastIndex].id
+                            if (replyTail.append(blockId, chunk.text)) {
+                                replyTails.compute(thinkingAssistantId) { _, previous ->
+                                    if (liveTurn.isLive(turnGen)) replyTail else previous
+                                }
+                            }
+                        }
+                        if (newRun || ChatPacing.ready(accumulatedText.length + len,chunk.text,nowMs-lastUiUpdateMs,
+                                len-lastFlushedLen,lastFlushedLen == 0)) {
                             lastUiUpdateMs = nowMs
                             lastFlushedLen = len
-                            pendingChunkSb.setLength(0)
-                            // Materialise SB → String for both the active block's
-                            // content (so Compose sees an immutable snapshot) and
-                            // for the assistant message body. These are O(n) calls
-                            // but happen at throttled cadence, not per delta.
-                            // (activeSb === currentTextBlockSb by construction.)
-                            materializeActiveTextBlock()
                             val turnSnap = turnTextSb.toString()
-                            withContext(Dispatchers.Main) {
-                                com.openminis.app.diagnostics.StreamJitterProbe.publish("publish", accumulatedText.length + turnSnap.length)
-                                updateAssistantMessage(assistantId, accumulatedText + turnSnap, true, allToolBlocks)
+                            materializeActiveTextBlock(turnSnap)
+                            val frameText = if (accumulatedText.isEmpty()) turnSnap else accumulatedText + turnSnap
+                            if (newRun) {
+                                replyTail.seed(StreamingDelta(frameText, allToolBlocks.toList(), false))
+                                replyTails.compute(thinkingAssistantId) { _, previous ->
+                                    if (liveTurn.isLive(turnGen)) replyTail else previous
+                                }
                             }
+                            withContext(Dispatchers.Main) {
+                                detachTail()
+                                com.openminis.app.diagnostics.StreamJitterProbe.publish("publish", accumulatedText.length + turnSnap.length)
+                                updateAssistantMessage(assistantId, frameText, true, allToolBlocks, pacedText = true)
+                            }
+                        } else if (tailJob?.isActive != true && chunk.text.isNotEmpty()) {
+                            val wait = ChatPacing.interval(accumulatedText.length + len) - (nowMs - lastUiUpdateMs)
+                            tailJob = launch {
+                                kotlinx.coroutines.delay(wait.coerceAtLeast(1L))
+                                withContext(Dispatchers.Main) {
+                                    if (replyTails[thinkingAssistantId] === replyTail && liveTurn.isLive(turnGen)) {
+                                        pendingStreamSnapshot(thinkingAssistantId)?.let { d ->
+                                            updateAssistantMessage(thinkingAssistantId, d.content, true, d.toolBlocks, pacedText = true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // Do not put a first-token Room transaction ahead of the visible text.
+                        if (recovery?.handled == true && taskControl.hasCheckpoint(turnGen) && len > checkpointChars &&
+                            (len - checkpointChars >= 4096 || nowMs - lastCheckpoint >= 1500)) {
+                            savedTextRow = taskControl.storedPartial(turnGen,turnTextSb.toString())
+                            checkpointChars = len
+                            lastCheckpoint = nowMs
                         }
                     }
                     is LLMStreamChunk.ToolUseStart -> {
@@ -13214,13 +14061,11 @@ class ChatViewModel(
                         // it, then add the tool_use block in a separate transaction. The
                         // pendingChunkText/lastUiUpdateMs reset mirrors the throttle path
                         // so the next text delta doesn't try to flush stale state.
-                        if (turnTextSb.isNotEmpty() && pendingChunkSb.isNotEmpty()) {
-                            pendingChunkSb.setLength(0)
-                            lastUiUpdateMs = System.currentTimeMillis()
+                        if (turnTextSb.length > lastFlushedLen) {
+                            lastUiUpdateMs = android.os.SystemClock.elapsedRealtime()
                             lastFlushedLen = turnTextSb.length
-                            // T307: pre-tool-use flush also materialises the
-                            // active text block + a turn-text snapshot.
-                            materializeActiveTextBlock()
+                            val turnSnap = turnTextSb.toString()
+                            materializeActiveTextBlock(turnSnap)
                             // [T-android-tool-splits-reply-fix] Ordered mode:
                             // the tool block breaks the text run, so the next
                             // text delta opens a new block. Monolithic mode
@@ -13230,10 +14075,10 @@ class ChatViewModel(
                             if (!currentProvider.streamTextIsMonolithic) {
                                 currentTextBlockSb = null
                             }
-                            val turnSnap = turnTextSb.toString()
                             withContext(Dispatchers.Main) {
+                                detachTail()
                                 com.openminis.app.diagnostics.StreamJitterProbe.publish("pretool-flush", accumulatedText.length + turnSnap.length)
-                                updateAssistantMessage(assistantId, accumulatedText + turnSnap, true, allToolBlocks)
+                                updateAssistantMessage(assistantId, if (accumulatedText.isEmpty()) turnSnap else accumulatedText + turnSnap, true, allToolBlocks, pacedText = true)
                             }
                             yield()
                         }
@@ -13330,7 +14175,7 @@ class ChatViewModel(
                         // the downstream tool-result join all key on the
                         // same value (matches the rename applied at start).
                         val toolCompleteId = dedupeToolCompleteId(chunk.id)
-                        android.util.Log.d("ToolChain[VM]", "[turn=$turn] ToolCallComplete id=$toolCompleteId name=${chunk.name} args=${chunk.args.toString().take(300)}")
+                        if (recovery?.handled != true && chunk.name != GoalMode.NAME) android.util.Log.d("ToolChain[VM]", "[turn=$turn] tool ready")
                         toolCalls.add(Triple(toolCompleteId, chunk.name, chunk.args))
                         // [T-android-gemini3-thoughtsig / #179] Stash the Gemini
                         // 3.x thought signature keyed by the (deduped) tool call id.
@@ -13441,15 +14286,13 @@ class ChatViewModel(
                     // turn-finalize paths below assume _messages reflects all
                     // accumulated text-deltas, so we must not leave the last
                     // 0-50ms worth on the floor.
-                    if (pendingChunkSb.isNotEmpty()) {
-                        pendingChunkSb.setLength(0)
-                        // T307: also flush the active text block's pending
-                        // tail and snapshot turnText.
-                        materializeActiveTextBlock()
+                    if (turnTextSb.length > lastFlushedLen) {
                         val turnSnap = turnTextSb.toString()
+                        materializeActiveTextBlock(turnSnap)
                         withContext(Dispatchers.Main) {
+                            detachTail()
                             com.openminis.app.diagnostics.StreamJitterProbe.publish("final-flush", accumulatedText.length + turnSnap.length)
-                            updateAssistantMessage(assistantId, accumulatedText + turnSnap, true, allToolBlocks)
+                            updateAssistantMessage(assistantId, if (accumulatedText.isEmpty()) turnSnap else accumulatedText + turnSnap, true, allToolBlocks, pacedText = true)
                         }
                     }
                     // T256: reset throttle bookkeeping for the next turn so the
@@ -13478,6 +14321,8 @@ class ChatViewModel(
                         _autoRetryCountdown.value = 0
                     }
                     } finally {
+                        tailJob?.cancel()
+                        if (liveTurn.isLive(turnGen)) replyTails.remove(thinkingAssistantId, replyTail)
                         thinkingPublishJob?.cancel()
                         thinkingPublishJob = null
                         // [T-STALL-DIAG] Always stop the first-chunk watchdog —
@@ -13511,6 +14356,12 @@ class ChatViewModel(
                     // cannot drain the failed attempt's reasoning back onto the bubble.
                     releaseThinking(discard = true)
                     val actual = unwrapFlowException(e)
+                    if (recovery?.handled == true || managedGoal) {
+                        settleManagedFailure(turnGen,turn,recovery,actual,managedGoal,rateLimitRetried,turnTextSb,
+                            allToolBlocks,turnStartBlockIndex,assistantId,accumulatedText)
+                        rateLimitRetried = true
+                        continue
+                    }
                     // [PAR-261111-04] Every failed request of a sub agent passes
                     // here: count its stream stalls, and have the first re-send
                     // after one tell it to keep tool calls small.
@@ -13655,6 +14506,8 @@ class ChatViewModel(
                         }
                         // T307: SB-based per-turn accumulators reset.
                         turnTextSb.setLength(0)
+                        lastFlushedLen = 0
+                        lastUiUpdateMs = 0L
                         currentTextBlockSb = null
                         // [T-android-tool-splits-reply-fix] The tracked turn
                         // text block was just rolled back with the rest of
@@ -13666,9 +14519,6 @@ class ChatViewModel(
                         // attempt; reset alongside the partial-block rollback so
                         // the next attempt's first delta fires through immediately
                         // rather than coalescing against stale baselines.
-                        pendingChunkSb.setLength(0)
-                        lastUiUpdateMs = 0L
-                        lastFlushedLen = 0
                         lastFileToolInputMs = 0L
                         lastOtherToolInputMs = 0L
                         continue  // retry on same provider
@@ -13756,6 +14606,8 @@ class ChatViewModel(
                             }
                             withContext(Dispatchers.Main) { insertSystemInfoBefore(assistantId, notice, "image") }
                             turnTextSb.setLength(0)
+                            lastFlushedLen = 0
+                            lastUiUpdateMs = 0L
                             currentTextBlockSb = null
                             turnTextBlockIdx = -1
                             turnThinking.clear()
@@ -13801,6 +14653,8 @@ class ChatViewModel(
                             // conversation healed itself and continues; the
                             // warning above is the record.
                             turnTextSb.setLength(0)
+                            lastFlushedLen = 0
+                            lastUiUpdateMs = 0L
                             currentTextBlockSb = null
                             turnTextBlockIdx = -1
                             turnThinking.clear()
@@ -13947,6 +14801,8 @@ class ChatViewModel(
                         }
                         // Reset turn state for retry with new provider
                         turnTextSb.setLength(0)
+                        lastFlushedLen = 0
+                        lastUiUpdateMs = 0L
                         currentTextBlockSb = null
                         // [T-android-tool-splits-reply-fix] Fresh stream from a
                         // different provider — and the add(0, info) above
@@ -14002,14 +14858,13 @@ class ChatViewModel(
                             // like the retry ladder in case it came mid-stream.
                             while (allToolBlocks.size > turnStartBlockIndex) allToolBlocks.removeAt(allToolBlocks.size - 1)
                             turnTextSb.setLength(0)
+                            lastFlushedLen = 0
+                            lastUiUpdateMs = 0L
                             currentTextBlockSb = null
                             turnTextBlockIdx = -1
                             turnThinking.clear()
                             toolCalls.clear()
                             toolCallSignatures.clear()
-                            pendingChunkSb.setLength(0)
-                            lastUiUpdateMs = 0L
-                            lastFlushedLen = 0
                             lastFileToolInputMs = 0L
                             lastOtherToolInputMs = 0L
                             continue
@@ -14043,6 +14898,8 @@ class ChatViewModel(
             // turn boundary. After this point everything is plain String
             // semantics — `turnText` participates in cross-turn accumulation
             // and gets persisted into agentHistory below.
+            goalReminder = null
+            goalContinuation = false
             val turnText = turnTextSb.toString()
             // Accumulate text across turns
             accumulatedText += turnText
@@ -14067,6 +14924,11 @@ class ChatViewModel(
                 }
             }
 
+            if (goalWrapUp && toolCalls.isNotEmpty()) error("目标报告后收到新的工具，已拦截。")
+            if (managedGoal && toolCalls.any { it.second == GoalMode.NAME } && toolCalls.size != 1) {
+                taskControl.pause("目标报告必须单独提交，未执行混合批次。")
+                error("请单独报告目标进度，不要混合操作。")
+            }
             driver?.reply(turnText, toolCalls)
             // Build assistant contentParts for history
             val assistantParts = mutableListOf<AgentContentPart>()
@@ -14129,7 +14991,7 @@ class ChatViewModel(
                 // to the model or persisted.
                 val dsmlReasoning = turnReasoningContent ?: turnThinking.toString()
                 val dsmlMarker = DsmlLeak.marker(dsmlReasoning)
-                if (dsmlMarker != null && DsmlLeak.isLeak(
+                if (recovery?.handled != true && !managedGoal && dsmlMarker != null && DsmlLeak.isLeak(
                         turnHasText = EmptyTurnRecovery.turnHasText(turnText, allToolBlocks, turnStartBlockIndex),
                         hasToolCalls = false,
                         finishReason = turnFinishReason,
@@ -14188,7 +15050,8 @@ class ChatViewModel(
                 }
                 val turnParts = buildTurnParts(allToolBlocks, turnStartBlockIndex, toolInputMap)
                 val blockMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
-                persistAssistantTurn(turnParts, lastUsage, turnReasoningContent, blockMeta, uiAssistantId = assistantId, streamMs = turnStreamMs)
+                persistAssistantTurn(turnParts, lastUsage, turnReasoningContent, blockMeta, uiAssistantId = assistantId, streamMs = turnStreamMs, recoveryRow = savedTextRow)
+                if (recovery?.handled == true && taskControl.hasCheckpoint(turnGen)) taskControl.replySaved(turnGen)
                 // [T-error-persist-android] Empty-response hint: the model ended a
                 // turn (finish=stop/end_turn) with no visible text anywhere in the
                 // reply and no tool blocks — the user just sees a blank bubble.
@@ -14353,6 +15216,13 @@ class ChatViewModel(
                     hasToolCall = false, // this block is inside `if (toolCalls.isEmpty())`
                     stopReason = turnFinishReason,
                 )
+                if (isEmptyTurn && (managedGoal || recovery?.handled == true)) {
+                    taskControl.pause("本轮没有有效答复。")
+                    markLiveInterruption()
+                    _canResume.value = true
+                    loopExitedNormally = true
+                    break
+                }
                 if (isEmptyTurn) {
                     // [B13-diag] Logging only. Records what the fallback machinery
                     // looked like when an empty turn arrived. Where the turn goes
@@ -14603,7 +15473,7 @@ class ChatViewModel(
                 // replied with a short line and no tool call, ending the run while
                 // the user waits for it to act on the choice. One hidden reminder,
                 // once per run; see UserAskAnsweredStall for the conditions.
-                if (com.openminis.app.agent.userask.UserAskAnsweredStall.shouldNudge(
+                if (!managedGoal && com.openminis.app.agent.userask.UserAskAnsweredStall.shouldNudge(
                         userAskResults = com.openminis.app.agent.userask.UserAskAnsweredStall.userAskResultsBeforeReply(agentHistory),
                         replyText = turnText,
                         hasToolCalls = false, // inside `if (toolCalls.isEmpty())`
@@ -14680,575 +15550,36 @@ class ChatViewModel(
                     )
                 }
                 // Auto-title after first exchange
+                if (taskControl.active(turnGen)) {
+                    val reserve = taskControl.reserve(turnGen, cleanStop && !isEmptyTurn && turnHasText &&
+                        !userPromptWaiting && _promptQueue.value.isEmpty() && !userAskAskedThisRun &&
+                        toolOnlyStopTurn != turnGen && appInForeground() && turn + 1 < turnCap &&
+                        !com.openminis.app.agent.jobs.AgentJobRegistry.hasAgentWork(activeSessionId))
+                    if (reserve != null) {
+                        goalReminder = GoalMode.continuation(reserve)
+                        goalContinuation = true
+                        _canResume.value = false
+                        taskControl.status.value = "目标续跑 · "+reserve.used+"/"+reserve.limit
+                        kotlinx.coroutines.delay(800)
+                        kotlin.coroutines.coroutineContext.ensureActive()
+                        taskControl.status.value = null
+                        if (taskControl.active(turnGen) && _promptQueue.value.isEmpty() && appInForeground()) {
+                            withContext(Dispatchers.Main) {
+                                updateAssistantMessage(assistantId, accumulatedText,true,allToolBlocks,isAwaitingModelResponse=true)
+                            }
+                            continue
+                        }
+                        taskControl.pause("新消息或应用切到后台，续跑已暂停。")
+                    }
+                }
                 if (turn == 0) generateSessionTitleIfNeeded()
                 stopDiagExit = if (isEmptyTurn) "empty-turn" else "no-tool-calls"
                 loopExitedNormally = true
                 break
             }
-            AppLogger.info(TAG_STREAM, "runAgentLoop turn=$turn dispatching ${toolCalls.size} tool call(s), continuing")
-
-            // [T-android-session-last-message-live-tool-call] Push a live
-            // preview to the session list NOW, before the (possibly long-
-            // running) tools execute. The authoritative assistant row isn't
-            // written until turn end (persistAssistantTurn below), so without
-            // this the home list shows a stale preview — or "No messages yet"
-            // for a turn that opened with a tool call and no prior text —
-            // for the entire tool duration. extractTextPreview prefers the
-            // assistant's partial text and falls back to the tool summary, so
-            // the list reflects exactly what the model just emitted. Mirrors
-            // iOS overlaying the live VM's last message over the DB value.
-            run {
-                val livePreviewParts = buildTurnParts(allToolBlocks, turnStartBlockIndex, toolInputMap)
-                val liveMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
-                if (livePreviewParts.isNotEmpty()) {
-                    val livePartsJson = buildAssistantPartsJson(livePreviewParts, liveMeta)
-                    chatRepository.updateSessionPreview(realSessionId.ifEmpty { sessionId }, livePartsJson)
-                    // [T-port-user-ask-recovery] The row a recovered question attaches to.
-                    userAskBatchSnapshot = livePartsJson to toolCalls.map { it.first }
-                }
-            }
-
-            // Execute all tool calls
-            val resultParts = mutableListOf<AgentContentPart>()
-            // [T-android-concurrent-tools] Run this turn's tool calls CONCURRENTLY.
-            //
-            // Anthropic, OpenAI and Gemini all emit several tool_use blocks in
-            // one assistant turn, and this loop used to await them one at a
-            // time. Measured on a Pixel 4a with three independent
-            // `date; sleep 5; date` shells in a single turn: each started
-            // exactly when the previous finished — 15s wall clock for 5s of
-            // actual work. iOS has dispatched these through a TaskGroup since
-            // 2026-05-26 (AIChatViewModel+ConcurrentTools.swift); Android was
-            // written in March against the then-serial iOS loop and never
-            // followed. This is that port.
-            //
-            // Shape chosen to keep the 280-line body byte-identical: each
-            // iteration becomes an `async` whose result is placed at its OWN
-            // INDEX, rather than appended. Order is not cosmetic — Anthropic
-            // requires tool_result order to mirror tool_use order within a
-            // message, and an append-as-they-finish list would interleave by
-            // completion time. The three early-exit paths inside the body
-            // return their error result the same way.
-            //
-            // MAX_CONCURRENT_TOOLS bounds the fan-out: native child processes and
-            // WebView tabs both compete for a phone's scheduler, and an
-            // unbounded turn could start a dozen shells at once.
-            val slots = kotlinx.coroutines.sync.Semaphore(MAX_CONCURRENT_TOOLS)
-            val slotResults = arrayOfNulls<List<AgentContentPart>>(toolCalls.size)
-            // [T-tool-title-reminder] Tools whose schema declares tool_title
-            // One live snapshot for this batch. The dispatcher still checks permission
-            // switches at execution time; the next request re-reads all gates.
-            val agentTools = this@ChatViewModel.agentTools
-            val titledTools = agentTools.filter { ToolTitleReminder.declaresTitle(it.parameters.keys) }
-                .map { it.name }.toSet()
-            // [T-batch-read-after-write] A read that comes after a write in the
-            // same batch waits for that write (iOS 1eb3e2bef). Every call used
-            // to start at once, so `shell_execute` (render q-1.png) +
-            // `read_image q-1.png` in one turn read the file before the shell
-            // had run and failed, or read the PREVIOUS version of a file being
-            // regenerated. Only reader-after-writer pairs are ordered. The wait
-            // happens before the reader takes a slot, so it never holds one a
-            // writer needs.
-            val batchNames = toolCalls.map { it.second }
-            val slotJobs = arrayOfNulls<kotlinx.coroutines.Job>(toolCalls.size)
-            // [FIX-261129-02] OpenMinis#630. This turn's stop reason, read by
-            // the truncation guard below: on max_tokens a call that fails
-            // preflight had its arguments cut off, not left out.
-            val dispatchFinishReason: String? = turnFinishReason
-            kotlinx.coroutines.coroutineScope {
-                toolCalls.mapIndexed { slotIndex, (id, name, args) ->
-                    async {
-                        if (driver != null) {
-                            if (slotIndex > 0) checkNotNull(slotJobs[slotIndex-1]).join()
-                            driver.claim(id)
-                        }
-                        val earlierWriters = BatchToolOrder.writersBefore(slotIndex, batchNames)
-                        if (earlierWriters.isNotEmpty()) {
-                            val waitStart = System.currentTimeMillis()
-                            earlierWriters.forEach { slotJobs[it]?.join() }
-                            android.util.Log.i(
-                                "ToolChain[VM]",
-                                "[BatchOrder] $name [$slotIndex] waited ${System.currentTimeMillis() - waitStart}ms for writer(s) $earlierWriters in the same batch",
-                            )
-                        }
-                        // Per-slot collector. `resultParts` was shared and
-                        // appended to; with concurrent bodies that would race
-                        // AND lose ordering, so each call fills its own list
-                        // and the lists are concatenated in index order below.
-                        val resultParts = mutableListOf<AgentContentPart>()
-                        slots.withPermit {
-                            // [T-android-concurrent-tools] Ref-count this call so
-                            // the overlay clears only when the LAST of a
-                            // concurrent batch finishes, not the first.
-                            //
-                            // try/finally rather than a decrement beside each
-                            // clearToolRunning: the body has three early
-                            // `return@withPermit` exits and the normal path's
-                            // clear sits inside a conditional, so any manual
-                            // pairing would leak the count on some path and
-                            // wedge the overlay "running" for the rest of the
-                            // session. finally is the only placement that
-                            // cannot be forgotten by a later edit.
-                            SessionActivityTracker.toolStarted()
-                            try {
-                        // [T-android-overlay-tool-title] Pull tool_title uniformly
-                        // from args for ALL tools — without this browser_use's
-                        // tool_title never reached the overlay (only shell_execute
-                        // had a per-tool status override that surfaced it). Reading
-                        // it here also means new tools added later automatically
-                        // get title-in-overlay behavior without per-call plumbing.
-                        val dispatchToolTitle = try {
-                            ToolTitleReminder.titleOf(args)
-                        } catch (_: Exception) { null }
-                        SessionActivityTracker.updateToolStatus(
-                            status = "Running: $name",
-                            toolName = name,
-                            isRunning = true,
-                            toolTitle = dispatchToolTitle,
-                        )
-                        // JSON repair (T-tool-json-repair b2c4f8a6): salvage truncated /
-                        // type-mismatched / typo'd args BEFORE preflight rejects them.
-                        // Mutates `args` in place; downstream argsStr and preflight see
-                        // the repaired payload. Mirrors iOS repairToolArgs in
-                        // AIChatViewModel.swift.
-                        val repairs = com.openminis.app.provider.ToolJsonRepair.repair(
-                            name, args, toolInputChunkRings[id]?.lastOrNull(), agentTools,
-                        )
-                        if (repairs.isNotEmpty()) {
-                            AppLogger.warning(
-                                "ToolPreflight",
-                                "[ToolRepair] REPAIRED tool=$name id=$id strategies=[${repairs.joinToString(", ")}] " +
-                                    "argsKeys=[${args.keys().asSequence().toList().sorted().joinToString(",")}] " +
-                                    "rawTail=<<<${toolInputChunkRings[id]?.lastOrNull()?.take(500) ?: ""}>>>"
-                            )
-                        }
-                        // [T-truncated-args-visibility #119] Non-null when THIS call's
-                        // arguments arrived truncated and were auto-closed. Only the
-                        // truncation strategy means the VALUE was cut short; coercion
-                        // and fuzzy-name repairs fix the shape of a complete argument.
-                        // Mirrors iOS truncationRepairTag.
-                        val truncationRepairTag: String? = repairs.firstOrNull { it.startsWith("truncation+") }
-
-                        // [T-truncated-args-visibility #119] Refuse truncated WRITES.
-                        // Auto-closing an unterminated JSON string is indistinguishable
-                        // from the model ending `content` there, so a half file lands on
-                        // disk while UI and tool result both report success. For writes a
-                        // partial artifact is silent corruption of user data and is worse
-                        // than no write at all; read-only and shell tools keep the
-                        // repair-and-run behaviour. Mirrors iOS ConcurrentTools.
-                        if (truncationRepairTag != null && (name == "file_write" || name == "file_edit")) {
-                            val path = args.optString("path", "").ifBlank { args.optString("file_path", "") }
-                            AppLogger.warning(
-                                "ToolPreflight",
-                                "[ToolRepair] REFUSED truncated write tool=$name id=$id strategy=$truncationRepairTag path=$path"
-                            )
-                            val modelMessage = buildString {
-                                append("Error: This call was NOT executed. Its argument stream was truncated ")
-                                append("in transit (repair strategy: $truncationRepairTag), so the `content` ")
-                                append("your client sent was cut short and would have written an incomplete file")
-                                if (path.isNotBlank()) append(" to $path")
-                                append(". Nothing was written to disk — the target file is unchanged.\n\n")
-                                append("The most likely cause is the response hitting its output-token limit ")
-                                append("mid-argument")
-                                if (com.openminis.app.provider.StopReasons.isMaxTokens(dispatchFinishReason)) {
-                                    append(" (this turn ended with finish_reason=$dispatchFinishReason)")
-                                }
-                                append(". ")
-                                // [FIX-261129-02] Same chunking guidance as the
-                                // unrepairable case (append=true for file_write).
-                                append(com.openminis.app.provider.ToolArgTruncation.chunkingAdvice(name))
-                            }
-                            val refusedIdx = allToolBlocks.indexOfFirst { it.id == id }
-                            if (refusedIdx >= 0) {
-                                val elapsed = System.currentTimeMillis() - allToolBlocks[refusedIdx].startTimeMs
-                                allToolBlocks[refusedIdx] = allToolBlocks[refusedIdx].copy(
-                                    toolStatus = ToolBlockStatus.FAILED,
-                                    content = "Blocked: arguments were truncated in transit",
-                                    durationMs = elapsed,
-                                )
-                                withContext(Dispatchers.Main) {
-                                    updateAssistantMessage(assistantId, accumulatedText, true, allToolBlocks)
-                                }
-                            }
-                            toolLoopDetector.record(name, parseToolParams(args.toString()),
-                                result = null, errorMessage = modelMessage, toolCallId = id)
-                            resultParts.add(AgentContentPart.ToolResult(
-                                id = id, name = name,
-                                content = modelMessage,
-                                isError = true,
-                            ))
-                            toolInputChunkRings.remove(id)
-                            return@withPermit
-                        }
-                        // [T-port-nested-json-string] A nested-schema argument
-                        // sent as JSON-in-a-string is decoded to what the
-                        // schema declares before preflight and execution (the
-                        // model's own call stays in history as it was sent).
-                        val args = agentTools.firstOrNull { it.name == name }?.coerceNestedJsonStrings(args) ?: args
-                        val argsStr = args.toString()
-                        val paramsMap = parseToolParams(argsStr)
-                        // Flip PENDING → RUNNING right before the execute dispatch so the UI
-                        // (tool pill spinner) shows the exact moment execution begins.
-                        val preIdx = allToolBlocks.indexOfFirst { it.id == id }
-                        if (preIdx >= 0 && allToolBlocks[preIdx].toolStatus == ToolBlockStatus.PENDING) {
-                            allToolBlocks[preIdx] = allToolBlocks[preIdx].copy(toolStatus = ToolBlockStatus.RUNNING)
-                            withContext(Dispatchers.Main) {
-                                updateAssistantMessage(assistantId, accumulatedText, true, allToolBlocks)
-                            }
-                        }
-
-                        // [FIX-261102-12] A call that comes back after the time
-                        // budget ended is not started, or it would hold the
-                        // wrap-up turn until the hard stop. It gets a result
-                        // like any other, and the next round is the wrap-up.
-                        if (helperConfig != null && com.openminis.app.agent.jobs.SubAgentBudgetClock.skipsTool(helperWrapUpRequested, helperWrapUpRevoked)) {
-                            AppLogger.info(TAG, "[delegate_task] turn=$turn $name ${id.take(16)} not started: the time budget is over")
-                            val blockIdxBudget = allToolBlocks.indexOfFirst { it.id == id }
-                            if (blockIdxBudget >= 0) {
-                                allToolBlocks[blockIdxBudget] = allToolBlocks[blockIdxBudget].copy(
-                                    toolStatus = ToolBlockStatus.CANCELLED,
-                                    durationMs = System.currentTimeMillis() - allToolBlocks[blockIdxBudget].startTimeMs,
-                                )
-                            }
-                            resultParts.add(AgentContentPart.ToolResult(
-                                id = id, name = name,
-                                content = com.openminis.app.agent.jobs.SubAgentTerminationRules.BUDGET_TOOL_NOT_STARTED,
-                                isError = true,
-                            ))
-                            withContext(Dispatchers.Main) {
-                                updateAssistantMessage(assistantId, accumulatedText, true, allToolBlocks)
-                            }
-                            return@withPermit
-                        }
-
-                        // Loop-detector check BEFORE execution. CRITICAL outcomes short-circuit
-                        // the call: synthesize an error result so the tool_use/tool_result pair
-                        // stays balanced and the LLM sees the block reason.
-                        // [T-scheduled-tool-prefill] A prefilled call is the
-                        // scheduler repeating a fixed command on purpose (the same
-                        // command every day is the point), not the model looping.
-                        // Exempt it from the pre-check so a long-lived follow-up
-                        // session cannot trip the same-args threshold on it.
-                        val precheck = if (com.openminis.app.scheduled.ScriptedToolTurn.isScriptedId(id)) {
-                            com.openminis.app.agent.LoopCheckResult.NONE
-                        } else {
-                            toolLoopDetector.check(name, paramsMap)
-                        }
-                        if (precheck.level == Level.CRITICAL) {
-                            val blockedMsg = precheck.message ?: "[LOOP BLOCKED] tool execution blocked"
-                            android.util.Log.w("ToolChain[VM]",
-                                "[turn=$turn] tool BLOCKED by loop detector name=$name msg=$blockedMsg")
-                            AppLogger.warning("ChatViewModel",
-                                "tool blocked by loop detector name=$name reason=$blockedMsg")
-                            val blockIdx = allToolBlocks.indexOfFirst { it.id == id }
-                            if (blockIdx >= 0) {
-                                val elapsed = System.currentTimeMillis() - allToolBlocks[blockIdx].startTimeMs
-                                allToolBlocks[blockIdx] = allToolBlocks[blockIdx].copy(
-                                    toolStatus = ToolBlockStatus.FAILED,
-                                    content = blockedMsg,
-                                    durationMs = elapsed,
-                                )
-                            }
-                            // Record the blocked attempt so consecutive blocks still
-                            // count toward the unknown-tool / circuit-breaker windows.
-                            toolLoopDetector.record(name, paramsMap,
-                                result = null, errorMessage = blockedMsg, toolCallId = id)
-                            resultParts.add(AgentContentPart.ToolResult(
-                                id = id, name = name,
-                                content = blockedMsg,
-                                isError = true,
-                            ))
-                            return@withPermit
-                        }
-
-                        // Preflight: reject empty / missing-required-field tool calls
-                        // BEFORE the UI flips to RUNNING and BEFORE executeTool() does
-                        // any actual work. Mirrors iOS preflightValidateToolCall in
-                        // AIChatViewModel.swift. Synthesizes a tool_result error so the
-                        // model can self-correct on the next turn without us spawning
-                        // shells or touching the filesystem on `{}` args.
-                        val preflightError = preflightValidateToolCall(name, args, agentTools)
-                        if (preflightError != null) {
-                            val chunkRing: List<String> = toolInputChunkRings.remove(id) ?: emptyList()
-                            AppLogger.warning(
-                                "ToolPreflight",
-                                "BLOCKED tool=$name id=$id reason=\"$preflightError\" " +
-                                    "argsKeys=[${args.keys().asSequence().toList().sorted().joinToString(",")}] " +
-                                    "chunkCount=${chunkRing.size} " +
-                                    "lastChunk=<<<${chunkRing.lastOrNull()?.take(500) ?: ""}>>>"
-                            )
-                            chunkRing.forEachIndexed { i, snap ->
-                                AppLogger.warning(
-                                    "ToolPreflight",
-                                    "  chunk[$i] bytes=${snap.toByteArray(Charsets.UTF_8).size} raw=<<<${snap.take(500)}>>>"
-                                )
-                            }
-                            // English literal — string resource lookup intentionally
-                            // avoided to keep this commit independent of any in-flight
-                            // strings.xml refactor in other sessions. Promote to a
-                            // localized R.string entry in a follow-up if needed.
-                            // [FIX-261129-02] OpenMinis#630. On a max_tokens turn the
-                            // empty / incomplete arguments are the output limit cutting
-                            // the JSON (ToolJsonRepair could not close it), not the
-                            // model leaving fields out: say so, with chunking advice,
-                            // instead of asking for the same oversized call again.
-                            val maxTokensRefusal = com.openminis.app.provider.ToolArgTruncation.maxTokensRefusal(
-                                name, dispatchFinishReason, preflightError, chunkRing.lastOrNull(),
-                            )
-                            if (maxTokensRefusal != null) {
-                                AppLogger.warning(
-                                    "ToolPreflight",
-                                    "[ToolRepair] REFUSED max_tokens-truncated call tool=$name id=$id finish=$dispatchFinishReason rawLen=${chunkRing.lastOrNull()?.length ?: 0}"
-                                )
-                            }
-                            val uiMessage = if (maxTokensRefusal != null) {
-                                com.openminis.app.provider.ToolArgTruncation.UI_MESSAGE
-                            } else {
-                                "Blocked invalid tool call"
-                            }
-                            // [FIX-261105-01] Raw <arg_key> markup in what the model
-                            // sent: tell it how to resend (only the error text changes).
-                            val modelMessage = maxTokensRefusal ?: com.openminis.app.agent.ToolArgMarkupHint.appending(
-                                "Error: Tool call rejected before execution. $preflightError The arguments your client sent were empty or missing required fields — re-issue the call with all required parameters filled in. Do not retry with the same empty arguments.",
-                                name, args, chunkRing.lastOrNull(),
-                            )
-                            val blockIdxPre = allToolBlocks.indexOfFirst { it.id == id }
-                            if (blockIdxPre >= 0) {
-                                val elapsedPre = System.currentTimeMillis() - allToolBlocks[blockIdxPre].startTimeMs
-                                allToolBlocks[blockIdxPre] = allToolBlocks[blockIdxPre].copy(
-                                    toolStatus = ToolBlockStatus.FAILED,
-                                    content = uiMessage,
-                                    durationMs = elapsedPre,
-                                )
-                            }
-                            toolLoopDetector.record(
-                                toolName = name, params = paramsMap,
-                                result = null, errorMessage = modelMessage, toolCallId = id
-                            )
-                            resultParts.add(AgentContentPart.ToolResult(
-                                id = id, name = name,
-                                content = modelMessage,
-                                isError = true,
-                            ))
-                            withContext(Dispatchers.Main) {
-                                updateAssistantMessage(assistantId, accumulatedText, true, allToolBlocks)
-                            }
-                            return@withPermit
-                        }
-
-                        // [FIX-261025-05] A tool-only Stop marks only the calls
-                        // executing at that moment. One that was still waiting
-                        // for a slot or for an earlier writer in this batch
-                        // would start afterwards and run to completion, holding
-                        // the turn open. toolOnlyStopTurn stays set until this
-                        // batch's boundary, so it means "stopped during this
-                        // batch": do not start the call.
-                        if (toolOnlyStopTurn == turnGen) {
-                            AppLogger.info(TAG_STREAM, "[stop-tool] turn=$turn $name ${id.take(16)} not started: tools were stopped while it waited")
-                            val blockIdxStop = allToolBlocks.indexOfFirst { it.id == id }
-                            if (blockIdxStop >= 0) {
-                                allToolBlocks[blockIdxStop] = allToolBlocks[blockIdxStop].copy(
-                                    toolStatus = ToolBlockStatus.CANCELLED,
-                                    durationMs = System.currentTimeMillis() - allToolBlocks[blockIdxStop].startTimeMs,
-                                )
-                            }
-                            resultParts.add(AgentContentPart.ToolResult(
-                                id = id, name = name,
-                                content = ForegroundToolInterrupts.INTERRUPTED_RESULT,
-                                isError = true,
-                            ))
-                            withContext(Dispatchers.Main) {
-                                updateAssistantMessage(assistantId, accumulatedText, true, allToolBlocks)
-                            }
-                            return@withPermit
-                        }
-
-                        android.util.Log.d("ToolChain[VM]", "[turn=$turn] executeTool START name=$name args=${argsStr.take(200)}")
-                        // [T-stop-choice] Registered so "Stop Current Tool Only"
-                        // can end this call alone. A shell is not cancelled but
-                        // has its process group killed, so it returns with its
-                        // partial output; a waiting delegation moves to the
-                        // background (delegateDetach) and is not interrupted.
-                        val isDelegation = name == com.openminis.app.agent.jobs.HelperRunner.TOOL_NAME
-                        val toolRun = foregroundTools.run(
-                            id, name,
-                            cancellable = name != "shell_execute" && !isDelegation,
-                            onInterrupted = { ToolExecutionResult(ForegroundToolInterrupts.INTERRUPTED_RESULT, false) },
-                        ) { executeTool(name, argsStr, id, allToolBlocks, assistantId, accumulatedText) }
-                        val toolInterrupted = toolRun.interrupted && !isDelegation
-                        val result = if (toolInterrupted && toolRun.value.output != ForegroundToolInterrupts.INTERRUPTED_RESULT) {
-                            toolRun.value.copy(output = ForegroundToolInterrupts.withInterruptNote(toolRun.value.output), success = false)
-                        } else if (!toolInterrupted && !toolRun.value.success) {
-                            // [FIX-261105-01] A call that failed argument validation
-                            // while what the model sent carries raw <arg_key>/<arg_value>
-                            // markup is told how to resend it. Only the error text
-                            // changes - see ToolArgMarkupHint.
-                            val hinted = com.openminis.app.agent.ToolArgMarkupHint.appending(
-                                toolRun.value.output, name, args, toolInputChunkRings[id]?.lastOrNull(),
-                            )
-                            if (hinted == toolRun.value.output) toolRun.value else toolRun.value.copy(output = hinted)
-                        } else {
-                            toolRun.value
-                        }
-                        if (toolInterrupted) AppLogger.info(TAG_STREAM, "[stop-tool] turn=$turn $name ${id.take(16)} stopped by the user (tool only)")
-                        android.util.Log.d("ToolChain[VM]", "[turn=$turn] executeTool END name=$name success=${result.success} title=${result.toolTitle} outputLen=${result.output.length} output=${result.output.take(200)}")
-
-                        // Record post-execution. WARNING text is appended to the tool
-                        // result so the model sees it on its next turn. No block here —
-                        // CRITICAL only fires from check() and we already returned above.
-                        val errMsgForDetector = if (!result.success) result.output else null
-                        val postRecord = toolLoopDetector.record(
-                            toolName = name,
-                            params = paramsMap,
-                            result = if (result.success) result.output else null,
-                            errorMessage = errMsgForDetector,
-                            toolCallId = id,
-                        )
-                        val outputWithLoopWarning = if (postRecord.level == Level.WARNING && postRecord.message != null) {
-                            AppLogger.debug("ChatViewModel",
-                                "appending loop-warning to tool result name=$name key=${postRecord.warningKey}")
-                            "${result.output}\n\n${postRecord.message}"
-                        } else {
-                            result.output
-                        }
-                        // [T-tool-title-reminder] Same channel as the loop warning:
-                        // the detector counts titled calls with no tool_title and
-                        // hands back the soft reminder on the 1st, 11th, 21st… of them,
-                        // or the wrong-key note on every call that used `title`.
-                        val titleNote = toolLoopDetector.recordToolTitle(args, name in titledTools)
-                        val outputForLLM = if (titleNote != null) {
-                            val why = if (titleNote == ToolTitleReminder.WRONG_KEY_TEXT) "used title instead of tool_title" else "came back without tool_title"
-                            Log.i(TAG, "[ToolTitleReminder] $name $why — soft reminder appended")
-                            ToolTitleReminder.appending(outputWithLoopWarning, titleNote)
-                        } else {
-                            outputWithLoopWarning
-                        }
-
-                        val blockIdx = allToolBlocks.indexOfFirst { it.id == id }
-                        if (blockIdx >= 0) {
-                            val elapsed = System.currentTimeMillis() - allToolBlocks[blockIdx].startTimeMs
-                            // Keep live-streamed content if it has more data than the truncated result.
-                            // T263: takeLast(80) was applied uniformly, but it was sized for
-                            // shell_execute (long stdout streams where the tail is what
-                            // matters). For tools whose first line carries metadata —
-                            // file_read's `[path | N bytes | M lines | showing A-B of M]`
-                            // banner, file_write/file_edit confirmations, memory_* /
-                            // browser_use structured headers — clipping the head dropped
-                            // the banner entirely. iOS routes file_read through a
-                            // dedicated branch (AIChatViewModel.swift:5229) and avoids
-                            // this; mirror that intent by gating the trim to shell_execute.
-                            val existingContent = allToolBlocks[blockIdx].content
-                            val resultContent = if (name == "shell_execute") {
-                                result.output.lines().takeLast(80).joinToString("\n")
-                            } else {
-                                result.output
-                            }
-                            val finalContent = if (existingContent.length > resultContent.length) existingContent else resultContent
-                            // [T-truncated-args-visibility #119] A call built from
-                            // truncated args must not render as a clean success — that
-                            // silence is the reported bug. Show it with the same weight
-                            // as the blocked path. Mirrors iOS ConcurrentTools.
-                            val finalStatus = when {
-                                toolInterrupted -> ToolBlockStatus.CANCELLED
-                                // [T-p2-background-helper] A background delegation returned
-                                // `status: running`: the block stays RUNNING so the tool bar
-                                // treats it as active; the completion hook flips it later.
-                                name == com.openminis.app.agent.jobs.HelperRunner.TOOL_NAME &&
-                                    com.openminis.app.agent.jobs.HelperRunner.isRunningPayload(result.output) -> ToolBlockStatus.RUNNING
-                                result.success && truncationRepairTag != null -> ToolBlockStatus.FAILED
-                                result.success -> ToolBlockStatus.SUCCESS
-                                result.timedOut -> ToolBlockStatus.TIMEOUT
-                                else -> ToolBlockStatus.FAILED
-                            }
-                            // T-bg-overlay phase 1: tool finished — drop the
-                            // notification's indeterminate progress bar so the
-                            // user can tell streaming has paused (LLM step) vs
-                            // a tool is in flight.
-                            // [T-overlay-glyph-typed-outcome] Pass the typed
-                            // outcome so the bg overlay glyph reflects the real
-                            // SUCCESS / TIMEOUT / FAILED result instead of
-                            // text-sniffing the stale "Running: foo" status.
-                            val toolOutcome = when (finalStatus) {
-                                ToolBlockStatus.SUCCESS -> com.openminis.app.service.ToolOutcome.Success
-                                ToolBlockStatus.TIMEOUT -> com.openminis.app.service.ToolOutcome.Timeout
-                                ToolBlockStatus.FAILED -> com.openminis.app.service.ToolOutcome.Error
-                                ToolBlockStatus.CANCELLED -> com.openminis.app.service.ToolOutcome.Cancelled
-                                else -> com.openminis.app.service.ToolOutcome.Unknown
-                            }
-                            SessionActivityTracker.clearToolRunning(toolOutcome)
-                            android.util.Log.d("ToolChain[VM]", "[turn=$turn] block[$blockIdx] status→$finalStatus title=${result.toolTitle} contentLen=${finalContent.length}")
-                            allToolBlocks[blockIdx] = allToolBlocks[blockIdx].copy(
-                                toolStatus = finalStatus,
-                                content = finalContent,
-                                toolTitle = result.toolTitle.ifEmpty { allToolBlocks[blockIdx].toolTitle },
-                                durationMs = elapsed,
-                                browserURL = result.pageURL ?: allToolBlocks[blockIdx].browserURL,
-                                imageFilePath = result.imageFilePath ?: allToolBlocks[blockIdx].imageFilePath,
-                            )
-                        }
-
-                        // [T-truncated-args-visibility #119] Tell the MODEL its own
-                        // arguments were altered. Writes never reach here (refused
-                        // above); this covers the tools we still run repaired, where the
-                        // model would otherwise assume the args it emitted were the args
-                        // that ran. Mirrors iOS ConcurrentTools.
-                        val outputForLLMWithNote = if (truncationRepairTag != null) {
-                            outputForLLM + "\n\n<system-reminder>The argument stream for this call was " +
-                                "truncated in transit and auto-closed by the client (repair strategy: " +
-                                "$truncationRepairTag) before execution. The arguments actually used may be " +
-                                "incomplete — verify the result and re-issue the call with complete " +
-                                "arguments if anything is missing.</system-reminder>"
-                        } else {
-                            outputForLLM
-                        }
-
-                        resultParts.add(ToolResultWrap.part(id, name, outputForLLMWithNote, result))
-                            } finally {
-                                SessionActivityTracker.toolFinished()
-                            }
-                        }
-                        slotResults[slotIndex] = resultParts
-                        driver?.result(id, resultParts)
-                    }.also { slotJobs[slotIndex] = it }
-                }.awaitAll()
-            }
-            // Flatten in tool_use order, never completion order.
-            for (parts in slotResults) parts?.let { resultParts.addAll(it) }
-
-            // Update UI with tool statuses. Mark as awaiting the next model
-            // response so "Minis is thinking" shows during the network gap
-            // between tool results being sent and the next turn's first chunk.
-            // Mirrors iOS isAwaitingModelResponse.
-            withContext(Dispatchers.Main) {
-                updateAssistantMessage(
-                    assistantId, accumulatedText, true, allToolBlocks,
-                    isAwaitingModelResponse = true,
-                )
-            }
-
-            // Persist the assistant+tools turn (with full input JSON and thinking).
-            // Capture the persisted DB id so we can back-fill agentHistory's last
-            // assistant entry — compact-marker boundary resolution depends on it.
-            val turnParts = buildTurnParts(allToolBlocks, turnStartBlockIndex, toolInputMap)
-            val blockMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
-            val assistantDbId = persistAssistantTurn(turnParts, lastUsage, turnReasoningContent, blockMeta, uiAssistantId = assistantId, streamMs = turnStreamMs)
-            if (assistantDbId != null) {
-                val lastIdx = agentHistory.indexOfLast { it.role == LLMMessage.Role.ASSISTANT && it.dbMessageId == null }
-                if (lastIdx >= 0) {
-                    agentHistory[lastIdx] = agentHistory[lastIdx].copy(dbMessageId = assistantDbId)
-                }
-            }
-
-            // Persist tool results as user-role message (mirrors iOS)
-            // [T-tool-duration-persist] Each call's measured time rides with its result.
-            val toolResultDbId = persistToolResultMessage(resultParts, blockMeta.mapValues { it.value.durationMs })
-            // [T-port-user-ask-recovery] Their questions are delivered: drop the records.
-            com.openminis.app.agent.userask.UserAskCenter.markDelivered(
-                resultParts.filterIsInstance<AgentContentPart.ToolResult>().map { it.id },
-            )
-
-            // Add tool results to history
-            agentHistory.add(ToolResultWrap.historyMessage(resultParts, toolResultDbId))
+            dispatchBatch(turn, turnGen, driver, recovery, assistantId, allToolBlocks, accumulatedText,
+                turnStartBlockIndex, toolCalls, toolInputMap, toolInputChunkRings, assistantParts,
+                lastUsage, turnReasoningContent, turnStreamMs, savedTextRow, turnFinishReason)
 
             // Auto-title after first exchange (mirrors iOS generateSessionTitleIfNeeded)
             if (turn == 0) {
@@ -15405,6 +15736,7 @@ class ChatViewModel(
                     null
                 }
                 if (handled != null) {
+                    taskControl.pause("有新的队列任务，已暂停目标。")
                     // [T-android-scheduled-resume-nudge] Owed only after a
                     // scheduled insert; a user follow-up decides for itself
                     // what happens to the interrupted task.
@@ -15532,6 +15864,7 @@ class ChatViewModel(
         toolBlocks: MutableList<AssistantBlock>,
         assistantId: String,
         currentText: String,
+        generation: Long,
     ): ToolExecutionResult {
         // T330: tri-state permission gating moved into the offload IPC
         // handler (OffloadGate). The CLIs land there whether the LLM
@@ -15554,6 +15887,21 @@ class ChatViewModel(
         }
 
         return when (name) {
+            GoalMode.NAME -> {
+                val input = runCatching { JSONObject(argsJson) }.getOrNull()
+                if (isHelper || input == null || !taskControl.active(generation)) ToolExecutionResult("目标未启用。",false,toolTitle=toolTitle)
+                else taskControl.report(generation,input,toolTitle)
+            }
+            FreeHandContext.NAME -> {
+                val view = liveWorkingView()
+                if (view == null || generation != view.generation || isHelper || selectedCore.value != ChatCore.FREEHAND) {
+                    ToolExecutionResult("Not available in this run.", false, toolTitle = toolTitle)
+                } else {
+                    val input = runCatching { JSONObject(argsJson) }.getOrNull()
+                        ?: return ToolExecutionResult("Invalid context arguments.", false, toolTitle = toolTitle)
+                    view.execute(input, effectiveAgentHistoryUncounted(), lastDispatchPredicted, lastDispatchWindow, toolTitle)
+                }
+            }
             FileReadTool.NAME -> {
                 val result = FileReadTool.execute(argsJson, fsSessionId, context)
                 // Record skill usage when SKILL.md under /var/minis/skills/<id>/ is read.
@@ -17566,6 +17914,7 @@ class ChatViewModel(
         isStreaming: Boolean,
         toolBlocksIn: List<AssistantBlock>,
         isAwaitingModelResponse: Boolean = false,
+        pacedText: Boolean = false,
     ) {
         val toolBlocks = mergeDelegateOverrides(toolBlocksIn)
         // T-streaming-side-channel: during a live turn, write high-frequency
@@ -17624,16 +17973,12 @@ class ChatViewModel(
                 prev.toolBlocks.size != toolBlocksImmutable.size ||
                 prev.isAwaitingModelResponse != isAwaitingModelResponse ||
                 toolStatusChanged
-            val now = System.currentTimeMillis()
+            val now = android.os.SystemClock.elapsedRealtime()
             val elapsed = now - st.lastFlushMs
             val throttle = streamFlushThrottleMs(content.length)
-            val newChunk = if (content.length > st.lastFlushedLen) {
-                content.substring(st.lastFlushedLen.coerceAtMost(content.length))
-            } else ""
-            val unflushed = content.length - st.lastFlushedLen
-            val newlineFlush = content.length < NEWLINE_FLUSH_MAX_LEN &&
-                newChunk.contains('\n') &&
-                unflushed >= NEWLINE_FLUSH_MIN_CHARS
+            val newlineFlush = !pacedText && content.length < NEWLINE_FLUSH_MAX_LEN &&
+                content.length - st.lastFlushedLen >= NEWLINE_FLUSH_MIN_CHARS &&
+                content.indexOf('\n', st.lastFlushedLen) >= 0
 
             fun publish(text: String, blocks: List<AssistantBlock>, awaiting: Boolean) {
                 // The trailing job publishes after a delay; the turn may have
@@ -17647,11 +17992,11 @@ class ChatViewModel(
                         isAwaitingModelResponse = awaiting,
                     )
                 )
-                st.lastFlushMs = System.currentTimeMillis()
+                st.lastFlushMs = android.os.SystemClock.elapsedRealtime()
                 st.lastFlushedLen = text.length
             }
 
-            if (structuralChange || elapsed >= throttle || newlineFlush) {
+            if (pacedText || structuralChange || elapsed >= throttle || newlineFlush) {
                 st.trailingJob?.cancel()
                 st.trailingJob = null
                 st.pendingContent = null
@@ -17795,8 +18140,11 @@ class ChatViewModel(
     }
 
     /** An empty pending body is valid; null alone means there is no trailing snapshot. */
-    private fun pendingStreamSnapshot(id: String): StreamingDelta? = streamFlushStates[id]?.let { state ->
-        state.pendingContent?.let { StreamingDelta(it, state.pendingBlocks, state.pendingAwaiting) }
+    private fun pendingStreamSnapshot(id: String): StreamingDelta? {
+        val pending = streamFlushStates[id]?.let { state ->
+            state.pendingContent?.let { StreamingDelta(it, state.pendingBlocks, state.pendingAwaiting) }
+        }
+        return replyTails[id]?.take(pending ?: _streamingById.value[id], close = !liveTurn.acceptsStreamingWrite(id)) ?: pending
     }
 
     /** Publish only the buffered thinking field; preserve concurrent tool progress. Main thread. */
@@ -17825,7 +18173,7 @@ class ChatViewModel(
         // Read trailing state BEFORE clearing it, including ids with no visible
         // overlay yet. A 200 ms thinking tick must not discard a newer reply
         // waiting behind the longer text-publication throttle.
-        val ids = published.keys + streamFlushStates.keys + thinking.keys
+        val ids = published.keys + streamFlushStates.keys + thinking.keys + replyTails.keys
         val pending = ids.mapNotNull { id ->
             val canonical = current.lastOrNull { it.id == id }?.let {
                 StreamingDelta(it.content, it.toolBlocks, it.isAwaitingModelResponse)
@@ -17955,13 +18303,15 @@ class ChatViewModel(
         // "not measured", which is also what every row written before this
         // change reads as — hence a NEW key rather than a changed one.
         streamMs: Long = 0L,
+        recoveryRow: String? = null,
     ): String? {
         if (parts.isEmpty()) return null
         val partsJson = buildAssistantPartsJson(parts, toolBlockMeta)
         val tokenJson = usage?.let {
             """{"inputTokens":${it.inputTokens},"outputTokens":${it.outputTokens},"cacheCreationTokens":${it.cacheCreationInputTokens ?: 0},"cacheReadTokens":${it.cacheReadInputTokens ?: 0},"latestContextTokens":${it.latestContextTokens},"streamMs":$streamMs${com.openminis.app.usage.StoredUsageJson.extraFields(it)}${calibrationJsonFields()}}"""
         }
-        val entity = chatRepository.appendMessage(
+        val entity = if (recoveryRow != null) chatRepository.finalizeRecoveryText(activeSessionId, recoveryRow, partsJson, tokenJson, reasoningContent)
+        else chatRepository.appendMessage(
             realSessionId.ifEmpty { sessionId }, "assistant", partsJson, tokenJson,
             reasoningContent = reasoningContent,
             // [T-token-attribution-snapshot] From the live request context, not
@@ -18165,7 +18515,8 @@ Memory system (currently DISABLED):
         }
         val minisUrlNote = if (browserToolEnabled) """IMPORTANT: minis:// URLs are app-internal — they are NOT web URLs. Do NOT pass minis:// action URLs (open_terminal, views, settings) to browser_use — those are app deep links, use Markdown links in chat instead. However, minis:// resource URLs CAN be opened in browser_use with navigate. All directories under /var/minis/ are accessible: workspace, attachments, offloads, shared, etc. The built-in browser fully supports minis:// — HTML pages and all sub-resources (JS, CSS, images, fonts, etc.) referenced via minis:// absolute URLs or relative paths resolve correctly within the current session. When building multi-file web projects, use file_write to create files in the same directory (e.g. /var/minis/workspace/myapp/), then reference sub-resources with relative paths in HTML (e.g. <link href="style.css">, <script src="app.js">, <img src="logo.png">). The browser resolves relative paths against the minis:// base URL automatically. Cross-directory references also work with absolute minis:// URLs (e.g. <img src="minis://attachments/photo.png"> from a workspace HTML page). Navigate to the entry HTML to preview, e.g. minis://workspace/myapp/index.html.""" else """IMPORTANT: minis:// URLs are app-internal — they are NOT web URLs. Do NOT treat minis:// action URLs (open_terminal, views, settings) as web links — those are app deep links, use Markdown links in chat instead."""
         // The native adapter rewrites compatibility paths at execution time, not here.
-        val base = identitySection + """Use the phone's native Android tools proactively. Commands run via `/system/bin/sh -c` with Android toybox. After chroot they run as the app UID, not root. This is the phone filesystem, not a separate Linux distribution. No Alpine package manager or automatic Bash installation. Check optional commands with `command -v <name>`; do not assume Bash, Python, Node, GNU tools, or any package installer.
+        val profile = CorePrompts.section(selectedCore.value, isHelper)
+        val base = identitySection + profile + """Use the phone's native Android tools proactively. Commands run via `/system/bin/sh -c` with Android toybox. After chroot they run as the app UID, not root. This is the phone filesystem, not a separate Linux distribution. No Alpine package manager or automatic Bash installation. Check optional commands with `command -v <name>`; do not assume Bash, Python, Node, GNU tools, or any package installer.
 
 Available tools:
 - shell_execute: A fresh command with captured output; do not rely on previous shell state. Use relative paths or "${'$'}MINIS_WORKSPACE" for this chat. Use the native command adapters for `android-*` and `minis-*`, including `minis-mcp-cli`; do not assume standalone Linux CLI packages. When you need to wait before checking results (e.g. polling, waiting for a process), use the `delay` parameter instead of `sleep` in the command — delay blocks the agent flow without occupying the shell, so other concurrent tasks can use it during the wait. This avoids resource contention. Execution discipline for long-running or dispatched work: make tool calls immediately instead of describing intentions, and keep working until the task is complete. Within a turn, `delay` is your wait mechanism — to follow up on something still running, chain delay-then-check calls at a task-appropriate interval until you have the result or hit a sensible retry cap. For a check that should happen AFTER this turn ends, register it by running `minis-scheduled create …` via shell_execute (see the CLI list) — it fires a new turn at the scheduled time through a system alarm. NEVER end a turn with a promise of future action: 'I'll keep monitoring', 'will sync the result later', and ending right after a single still-running status check with 'let's keep waiting' are all the same violation — once your turn ends, NOTHING runs until the user's next message. If polling to completion is genuinely not worth blocking the turn, close honestly instead: either register a `minis-scheduled` follow-up (say so, with its task id) or state that you will only learn the outcome when the user next messages; see 'Scheduled tasks' later in this prompt.
@@ -18253,11 +18604,11 @@ Environment variables:
 
 Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended, so in-app scheduled scripts may not run as expected. For follow-ups and recurring prompts, run `minis-scheduled create …` via shell_execute: it fires through a system alarm, so it runs a new turn even when Minis is in the background or closed (a force-stop cancels pending tasks until the app is next opened). For a plain reminder that only needs to notify the user, running `android-alarm` via shell_execute (the system Clock app) or a system-level schedule (Google Calendar event, Tasker automation, etc.) also works. (Waiting or polling WITHIN the current turn is different — that is what shell_execute `delay` chains are for, per the shell_execute notes above.)"""
 
-        // Match iOS order exactly: skills → global memory → recent daily memory.
+        // Stable sections precede recent daily memory. Memory and permission checks stay live.
         // See ios/Agent/Chat/AIChatViewModel.swift:4375-4387. Each fragment is
         // appended only when non-null; absent fragments leave no separator.
         // [T-android-skill-scan-parity] No disk access here — this runs on the
-        // main thread, twice per send (checkContextBeforeSend and the send
+        // main thread, sometimes twice on a cold check (checkContextBeforeSend and the send
         // coroutine). Like iOS SkillStore.skillPromptFragment(), the fragment
         // reads only the in-memory list loaded from skills.db. Out-of-band
         // installs (shell `git clone`, file_write of a SKILL.md, backup
@@ -19152,6 +19503,7 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
     fun liveTurnToken(): Long? = liveTurn.liveGeneration()
 
     fun stopByUser() {
+        if (!_isStreaming.value) cancelTaskRecovery()
         val manager = com.openminis.app.scheduled.ScheduledTaskManager(context)
         val ids = ownSessionIds()
         // [T-stop-choice] Named before they go, for the model's note below.
@@ -19218,6 +19570,7 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
      * way [cancelStream] ends it, background kept.
      */
     fun stopCurrentToolOnly() {
+        taskControl.pause("已停止工具，目标需手动恢复。")
         val running = foregroundTools.runningNames()
         val mode = StopScopePolicy.toolOnlyStop(toolsRunning = running.isNotEmpty())
         AppLogger.info(
@@ -19276,6 +19629,8 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
      *   of the shell pool so background processes survive.
      */
     fun cancelStream(keepBackground: Boolean = false) {
+        val wasCheckpointed = taskControl.ownsPartial()
+        cancelTaskRecovery()
         // [PAR-261101-21] Recorded before anything is torn down.
         if (!helperCutByBudget) com.openminis.app.network.StreamTraceRegistry.noteUserStop()
         com.openminis.app.diagnostics.JankDiag.onCancelStreamStart()
@@ -19378,14 +19733,26 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
             _autoRetryCountdown.value = 0
             clearInlineError()
         }
-        handleUserCancelledCleanup()
+        if (!wasCheckpointed) handleUserCancelledCleanup() else {
+            val last = _messages.value.lastOrNull { it.role == "assistant" }
+            if (last != null) {
+                val partial = InterruptedTurnText.uncommitted(last.content,last.toolBlocks,
+                    uncommittedBlocksFrom?.takeIf { it.first == last.id }?.second)
+                if (partial.isNotBlank() && agentHistory.lastOrNull()?.role != LLMMessage.Role.ASSISTANT) {
+                    agentHistory.add(LLMMessage(LLMMessage.Role.ASSISTANT,partial))
+                }
+                val settled = last.toolBlocks.map { b -> if (b.toolStatus in IN_FLIGHT_TOOL_STATUSES) b.copy(toolStatus=ToolBlockStatus.CANCELLED) else b }
+                updateAssistantMessage(last.id,last.content,false,settled)
+            }
+            markLiveInterruption(); _canResume.value = true
+        }
 
         // T189: iOS parity (AIChatViewModel.swift L2592-2610). If the user
         // enqueued prompts during the cancelled stream, auto-resume the drain
         // instead of leaving them stuck as dashed bubbles waiting for a manual
         // long-press retry.
         val pending = _promptQueue.value
-        if (pending.isNotEmpty()) {
+        if (pending.isNotEmpty() && !taskControl.holdQueue) {
             AppLogger.info(TAG_STREAM, "cancel — ${pending.size} queued prompt(s) remain, restarting drain")
             resumeQueueAfterCancel()
         }
@@ -19599,6 +19966,8 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
      *   keeps its old behaviour.
      */
     private fun resumeQueueAfterCancel(auto: Boolean = false, reason: String = "cancel") {
+        if (taskControl.holdQueue) return
+        val fence = runFence.get()
         viewModelScope.launch {
             kotlinx.coroutines.delay(200)
             // [T-android-compact-queued-drain] A compact in flight defers the
@@ -19608,6 +19977,7 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
             // [FIX-261127-SUBAGENT-QUEUE-ANDROID] The checks (empty, streaming,
             // compacting) and the claim are one step in QueueIdleDrain, so two
             // kicks landing together start one loop, not two.
+            if (taskControl.holdQueue || fence != runFence.get()) return@launch
             val verdict = idleDrain.tryClaim(
                 queue = _promptQueue.value,
                 isStreaming = _isStreaming.value,
@@ -19678,7 +20048,7 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
             // [FIX-261127-SUBAGENT-QUEUE-ANDROID] The OAuth refresh and the
             // system prompt above suspend: a send that started meanwhile owns
             // the queue now (its loop drains it), so do not start a second one.
-            if (_isStreaming.value || _promptQueue.value.isEmpty()) {
+            if (taskControl.holdQueue || fence != runFence.get() || _isStreaming.value || _promptQueue.value.isEmpty()) {
                 AppLogger.info(TAG, "resumeQueueAfterCancel($reason): a run started meanwhile — leaving the queue to it")
                 return@launch
             }
@@ -19949,6 +20319,8 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
      * Clears [_canResume] on entry so repeated taps don't stack.
      */
     fun resume() {
+        if (taskControl.interrupted.value != null) { recoveryDialog.value = true; return }
+        taskControl.releaseQueue()
         if (_isStreaming.value || !_canResume.value) return
         // [T-android-mute-reset-on-drain] Resume is new work, as on iOS.
         com.openminis.app.agent.jobs.AgentJobRegistry.clearDelegationMute(activeSessionId)
@@ -19979,7 +20351,7 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
         val historyEndsWithAssistant =
             agentHistory.lastOrNull()?.role == LLMMessage.Role.ASSISTANT
         if (historyEndsWithAssistant) {
-            val reminder =
+            val reminder = recoveryInstruction ?:
                 "<system-reminder>The user stopped the previous response but now wants to continue. Pick up exactly where you left off.</system-reminder>"
             val parts = listOf<AgentContentPart>(AgentContentPart.Text(reminder))
             agentHistory.add(
@@ -20035,6 +20407,7 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
                         val fallbackProviders = buildFallbackProviders(provider)
                         AppLogger.info(TAG_STREAM, "resume runAgentLoop CALL")
                         runAgentLoop(
+                            manual = true,
                             provider = provider,
                             systemPrompt = systemPrompt,
                             fallbackProviders = fallbackProviders,
@@ -20127,6 +20500,7 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
     }
 
     override fun onCleared() {
+        taskControl.stop()
         // The shared player is not this view model's: what it is reading
         // finishes even after the chat is closed, as on iOS.
         replyReadAloudJob?.cancel()

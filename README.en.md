@@ -2,6 +2,10 @@
 
 # 2Agent
 
+> [Download 1.16.8 (58) · Android ARM64](https://github.com/kktwo2923-creator/2Agent/releases/tag/v1.16.8) · [Upgrade notes and known issues](docs/RELEASE-58.md) · [Core profiles](docs/CORE-PROFILES.md)
+>
+> Test-signed APK (`com.ktwo.a2agent`). Updates build 57 with the same certificate. Installs separately from 54 without migrating its data. Back up first and keep your old app. Known issues include stale usage statistics, mention replacement and missing final characters during retries.
+
 [简体中文](README.md) · **English** · [Build](BUILDING.md) · [Architecture](docs/ARCHITECTURE.md) · [GPL v3](LICENSE)
 
 2Agent is an Android AI assistant based on [OpenMinis 1.16](https://github.com/OpenMinis/OpenMinis/tree/91901db77349579890c2449d607a19e93caf5274). Switch the agent loop in an existing conversation without changing the model, copying files or starting over. Bring your own model provider.
@@ -16,7 +20,7 @@ Android owns the provider connection, streaming, history, permissions, workspace
 
 ## Getting started
 
-1. Build the app as described in [BUILDING.md](BUILDING.md). Target: ARM64, Android 8.0+, application ID `top.ktwo.twoagent.tricore`.
+1. Build the app as described in [BUILDING.md](BUILDING.md). Target: ARM64, Android 8.0+, application ID `com.ktwo.a2agent`.
 2. Configure a provider and model. Standard chat with the native core does not require root.
 3. Shell commands, the interactive terminal and the external loops require an authorized `su` and a compatible kernel. Use the storage settings to check the environment. The helper sets up a private mount view and drops privileges to the app UID before executing commands. There is no PRoot fallback.
 4. In the chat overflow menu, open the core picker. Run the local self-test without a provider call, then select a core while idle. The setting belongs to the chat.

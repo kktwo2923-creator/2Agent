@@ -22,7 +22,8 @@ internal fun CorePicker(vm: ChatViewModel, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var testing by remember(vm) { mutableStateOf(false) }
     var report by remember(vm) { mutableStateOf("") }
-    val running = streaming || testing
+    val compacting by vm.isCompacting.collectAsState()
+    val running = streaming || testing || compacting
     var next by remember(vm) { mutableStateOf(active) }
     AlertDialog(
         onDismissRequest = onClose,
@@ -41,8 +42,8 @@ internal fun CorePicker(vm: ChatViewModel, onClose: () -> Unit) {
                                 Text(item.label, style=MaterialTheme.typography.titleSmall)
                                 Text(when(item) {
                                     ChatCore.MINIS -> "原生循环 · 支持并行工具"
-                                    ChatCore.FREEHAND -> "Python · FreeHand 循环"
-                                    ChatCore.PI -> "Node.js · Pi Agent Core"
+                                    ChatCore.FREEHAND -> "自主执行 · 可折叠本轮旧工具输出"
+                                    ChatCore.PI -> "工程协作 · 定位、精改与验证"
                                 }, style=MaterialTheme.typography.bodySmall)
                             }
                         }
@@ -84,7 +85,7 @@ internal fun CorePicker(vm: ChatViewModel, onClose: () -> Unit) {
                     if(report.isNotEmpty()) Text(report.trim(), style=MaterialTheme.typography.bodySmall)
                 }
                 Spacer(Modifier.height(12.dp))
-                Text(if(streaming) "请等当前任务结束后再切换。" else "切换后沿用本对话的历史、模型和工作区。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
+                Text(if(streaming || compacting) "请等当前任务结束后再切换。" else "切换时同步更换执行指令，沿用历史、人格、模型、技能和工作区。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
             }
         },
         confirmButton = { TextButton(enabled=!running,onClick={ if(vm.saveChatCore(next,true)) onClose() }) { Text("应用") } },

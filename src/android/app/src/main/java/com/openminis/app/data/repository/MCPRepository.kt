@@ -38,6 +38,8 @@ class MCPRepository(private val context: Context) {
         private const val TAG = "MCPRepository"
         private const val DB_NAME = "mcp.db"
         private const val DB_VERSION = 1
+        internal const val SESSION_OVERRIDES_SQL =
+            "SELECT mcp_id, is_enabled FROM mcp_session_overrides WHERE session_id=?"
         private const val MAX_MCPS_IN_PROMPT = 20
         // Reuse the skill description cap so MCP notes truncate identically.
         private const val MAX_NOTE_LENGTH = 200
@@ -79,6 +81,7 @@ class MCPRepository(private val context: Context) {
         val oauth: com.openminis.app.mcp.oauth.MCPOAuthConfig? = null,
         /** Local-only: when this entry was first written, for recent-add ordering. */
         val createdAt: Long = System.currentTimeMillis(),
+        val market: String? = null,
     ) {
         val isStdio: Boolean get() = !command.isNullOrBlank()
         /** Short transport descriptor for list rows: the URL or the command line. */
@@ -113,6 +116,7 @@ class MCPRepository(private val context: Context) {
     // -- Load / Save (servers.json is the source of truth) --
 
     /** Re-read `servers.json` from disk and re-publish [servers]. */
+    @Synchronized
     fun load() {
         _servers.value = readServersFile()
     }
@@ -207,6 +211,7 @@ class MCPRepository(private val context: Context) {
             startupTimeoutSeconds = parseStartupTimeout(entry),
             oauth = com.openminis.app.mcp.oauth.MCPOAuthConfig.fromJson(entry.optJSONObject("oauth")),
             createdAt = createdAt,
+            market = entry.opt("twoAgentPlugin") as? String,
         )
     }
 
@@ -254,6 +259,7 @@ class MCPRepository(private val context: Context) {
         s.note?.takeIf { it.isNotBlank() }?.let { o.put("note", it) }
         o.put("enabled", s.enabled)
         o.put("createdAt", s.createdAt)
+        s.market?.let { o.put("twoAgentPlugin", it) }
         return o
     }
 
@@ -271,13 +277,60 @@ class MCPRepository(private val context: Context) {
      * live edit-form fields, so the export reflects unsaved edits.
      */
     fun exportServerJSON(server: MCPServerConfig): String {
-        val mcpServers = JSONObject().put(server.id, entryToJson(server))
+        val mcpServers = JSONObject().put(server.id, entryToJson(server.copy(market = null)))
         return JSONObject().put("mcpServers", mcpServers).toString(2)
+    }
+
+    /** Change only the entries previously inspected in the confirm dialog. Unlike
+     * classic import, this never replaces an unrelated server, even on id collision. */
+    @Synchronized
+    internal fun changePlugin(
+        before: com.openminis.app.extensions.InstalledPlugin?,
+        next: com.openminis.app.extensions.PluginListing?,
+        enabled: Boolean? = null,
+    ) {
+        val previous = before?.members.orEmpty()
+        val replacement = com.openminis.app.extensions.PluginManager.changes(next, before, enabled)
+        val oldIds = previous.map { it.id }.toSet()
+        val freshIds = replacement.map { it.id }.toSet()
+        require(previous.isNotEmpty() || replacement.isNotEmpty())
+        require(freshIds.size == replacement.size)
+        val original = if (serversFile.exists()) serversFile.readText() else null
+        val root = original?.let { JSONObject(it) } ?: JSONObject().put("mcpServers", JSONObject())
+        val map = root.getJSONObject("mcpServers")
+        val disk = map.keys().asSequence().map { parseEntry(it, map.getJSONObject(it)) }.toList()
+        check(disk.associateBy { it.id } == _servers.value.associateBy { it.id }) { "本地 MCP 配置有变化，请重新打开扩展中心" }
+        for (old in previous) {
+            check(old in disk && old.market != null && old.headers.isEmpty() && old.oauth == null && !old.isStdio) { "插件已在别处编辑，请刷新" }
+            val fields = map.getJSONObject(old.id).keys().asSequence()
+            check(fields.all { it in setOf("url", "enabled", "createdAt", "note", "twoAgentPlugin") }) { "插件含额外自定义配置，已保留" }
+            map.remove(old.id)
+        }
+        for (s in replacement) {
+            check(!map.has(s.id)) { "本机存在同名 MCP，未覆盖" }
+            map.put(s.id, entryToJson(s))
+        }
+        val list = (disk.filterNot { it.id in oldIds } + replacement).sortedByDescending { it.createdAt }
+        check(mcpDir.isDirectory || mcpDir.mkdirs())
+        val tmp = File.createTempFile("plugin-", ".tmp", mcpDir)
+        try {
+            tmp.outputStream().use { it.write(root.toString(2).toByteArray()); it.fd.sync() }
+            check((if (serversFile.exists()) serversFile.readText() else null) == original) { "MCP 文件已变动，请重新加载" }
+            java.nio.file.Files.move(tmp.toPath(), serversFile.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            _servers.value = list
+            for (id in oldIds - freshIds) runCatching {
+                db.execSQL("DELETE FROM mcp_session_overrides WHERE mcp_id=?", arrayOf(id))
+            }.onFailure { Log.w(TAG, "Plugin override cleanup failed") }
+        } finally {
+            tmp.delete()
+        }
     }
 
     // -- CRUD --
 
     /** Add or overwrite a server (rename/overwrite is last-write-wins by id). */
+    @Synchronized
     fun add(server: MCPServerConfig): Boolean {
         if (server.id.isBlank()) return false
         _servers.value = _servers.value.filter { it.id != server.id } + server
@@ -286,6 +339,7 @@ class MCPRepository(private val context: Context) {
         return true
     }
 
+    @Synchronized
     fun update(server: MCPServerConfig): Boolean {
         if (_servers.value.none { it.id == server.id }) return false
         _servers.value = _servers.value.map { if (it.id == server.id) server else it }
@@ -293,6 +347,7 @@ class MCPRepository(private val context: Context) {
         return true
     }
 
+    @Synchronized
     fun delete(id: String) {
         db.execSQL("DELETE FROM mcp_session_overrides WHERE mcp_id=?", arrayOf(id))
         _servers.value = _servers.value.filter { it.id != id }
@@ -300,6 +355,7 @@ class MCPRepository(private val context: Context) {
         Log.i(TAG, "Deleted MCP server: $id")
     }
 
+    @Synchronized
     fun setEnabled(id: String, enabled: Boolean) {
         _servers.value = _servers.value.map {
             if (it.id == id) it.copy(enabled = enabled) else it
@@ -307,12 +363,18 @@ class MCPRepository(private val context: Context) {
         save()
     }
 
+    @Synchronized
     fun toggle(id: String) {
         val current = _servers.value.find { it.id == id } ?: return
         setEnabled(id, !current.enabled)
     }
 
     // -- Session Overrides (mirror SkillRepository) --
+
+    internal fun enabledForSession(sessionId: String): List<MCPServerConfig> =
+        SessionEnablement.filter(_servers.value, MCPServerConfig::id, MCPServerConfig::enabled) {
+            SessionEnablement.read(db, SESSION_OVERRIDES_SQL, sessionId, it)
+        }
 
     fun isEnabledForSession(mcpId: String, sessionId: String): Boolean {
         val cursor = db.rawQuery(
@@ -384,6 +446,7 @@ class MCPRepository(private val context: Context) {
      *   4. Any of the above with `disabled: true` → enabled=false.
      * Rename/overwrite is last-write-wins by name.
      */
+    @Synchronized
     fun importJSON(text: String): List<MCPServerConfig> {
         val root = try { JSONObject(text.trim()) } catch (e: Exception) {
             Log.w(TAG, "importJSON: not valid JSON: ${e.message}")
@@ -443,9 +506,7 @@ class MCPRepository(private val context: Context) {
      * feature design doc §6a.
      */
     fun mcpPromptFragment(sessionId: String): String? {
-        val enabled = _servers.value
-            .filter { isEnabledForSession(it.id, sessionId) }
-            .sortedByDescending { it.createdAt }
+        val enabled = enabledForSession(sessionId).sortedWith(compareByDescending<MCPServerConfig> { it.createdAt }.thenBy { it.id })
         if (enabled.isEmpty()) return null
 
         val selected = enabled.take(MAX_MCPS_IN_PROMPT)

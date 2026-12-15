@@ -3129,4 +3129,9 @@
     <string name="empty_chat_hint_per_chat">Each chat gets its own **workspace**, **attachments**, **offloads**, and **browser** folders — wiped when the session ends.</string>
     <string name="empty_chat_hint_shared">All chats share **shared**, **skills**, **memory**, and **mounts** — persistent across sessions.</string>
     <string name="chat_link_session_missing">This chat no longer exists</string>
+    <string name="chat_prior_prompt_58">Show previous messages</string>
+    <string name="chat_to_latest_58">Jump to latest message</string>
+    <string name="usage_retry_58">Retry</string>
+    <string name="usage_recent_58">Recent request</string>
+    <string name="usage_recent_note_58">—: not reported by the provider.</string>
 </resources>

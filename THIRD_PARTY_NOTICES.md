@@ -23,3 +23,7 @@
 - [RealTimeCutVADLibraryForAndroid 1.0.5](https://github.com/helloooideeeeea/RealTimeCutVADLibraryForAndroid) · MIT，含 ONNX Runtime、WebRTC 音频处理及 Silero VAD，参阅上游声明。
 - [Gradle Wrapper 8.13](https://github.com/gradle/gradle/tree/v8.13.0/gradle/wrapper) · Apache-2.0。Gradle 发行包及 Wrapper 的 SHA-256 可在 [官方校验页](https://gradle.org/release-checksums/) 查询。
 - cppjieba、KaTeX、AndroidX、Kotlin、Shizuku 等原有 Android 库及资源见 [OpenMinis 依赖表](docs/OPENMINIS_LICENSES.md)。依赖声明以 [Android 构建文件](src/android/app/build.gradle.kts) 为准。
+
+## Execution profiles (56)
+
+Adapted from Microsoft FreeHand 0.1.5 (MIT, Copyright Microsoft Corporation) and Pi Coding Agent 1.9.1 (MIT, Copyright 2026 Earendil Inc.). See [profile notes](docs/CORE-PROFILES.md), [FreeHand license](src/android/app/src/main/assets/cores/FREEHAND-LICENSE) and [Pi license](tools/pi/pi.LICENSE).

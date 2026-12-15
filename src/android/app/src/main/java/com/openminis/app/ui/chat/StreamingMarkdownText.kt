@@ -61,7 +61,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -109,7 +108,6 @@ import com.openminis.app.ui.theme.ChatColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -881,45 +879,10 @@ private fun MdText(
  * - The LAST block is the only one that changes during streaming (text appends to it)
  * - Completed blocks above are structurally stable → Compose skips them
  *
- * Update cadence: while [isStreaming] is true, content updates are coalesced
- * to at most one re-parse every [STREAMING_THROTTLE_MS] (~120 ms). Pixel 4a
- * traces showed every TextDelta (~5 ms cadence) was triggering a full
- * `parseMarkdownBlocks` over the entire accumulating string + a recompose of
- * every RenderBlock — a 5-row markdown table plus a few tool calls was enough
- * to ANR the main thread with 22 MB GC every 2 s. Throttling the *display*
- * content (not the underlying StateFlow) keeps the conversation visually
- * live (3-4 fps of growth is plenty for reading) while leaving 90 % of the
- * frame budget free.
- *
- * When the stream finishes ([isStreaming] flips to false), the final value
- * is published immediately so the user never sees a truncated last frame.
+ * The VM publishes immutable, already paced snapshots. Never key a timer or
+ * a snapshotFlow to a constant String: restarting it per value adds work without
+ * actually sampling. Parsing remains bounded, incremental and off the UI thread.
  */
-// Adaptive streaming throttle, mirrors iOS CollectionViewMessageListV3
-// `flushStreamingLayout` (100 ms when auto-scrolling, 3 s when away). On
-// Android we don't have direct access to the chat-level scroll state from
-// here, so substitute "doc length" as a proxy: long documents already cost
-// more per parse pass, so amortize them by sampling less often. Crashes
-// observed on Pixel 6 traced to ICU `RegexPattern::matcher` allocations
-// piling up under Scudo (OOM at ~140s of streaming) — slowing parses on
-// large bodies cuts native allocation pressure dramatically.
-//
-// [T-android-stream-flush-dualpath] Time-throttle tiers ported verbatim from
-// iOS AIChatViewModel+SSEStream (the `throttle` ladder): the time path is one
-// half of the dual-path flush — the other half is the newline fast-path below.
-// Tiers scale with total length to hold the Pixel 4a ANR / Pixel 6 Scudo-OOM
-// line on dense streams while keeping short replies responsive.
-//   < 500  : 200ms   < 2000 : 300ms   < 32K : 500ms
-//   < 64K  : 1000ms  < 128K : 1500ms  else  : 2000ms
-private fun streamingThrottleFor(content: String): Long = when {
-    content.length < 500 -> 200L
-    content.length < 2_000 -> 300L
-    content.length < 32_000 -> 500L
-    content.length < 64_000 -> 1_000L
-    content.length < 128_000 -> 1_500L
-    else -> 2_000L
-}
-
-
 @Composable
 fun StreamingMarkdownText(
     content: String,
@@ -943,23 +906,7 @@ private fun StreamingMarkdownTextBody(
     isStreaming: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    // While streaming, sample `content` at the adaptive throttle interval.
-    // produceState + snapshotFlow.conflate() makes the upstream value collection
-    // suspend-safe and frees the runtime to drop intermediate values when the
-    // collector falls behind. When streaming ends, emit the final value
-    // unconditionally so we don't render a stale half-block.
-    val displayContent by produceState(initialValue = content, content, isStreaming) {
-        if (!isStreaming) {
-            value = content
-            return@produceState
-        }
-        snapshotFlow { content }
-            .conflate()
-            .collect { latest ->
-                value = latest
-                delay(streamingThrottleFor(latest))
-            }
-    }
+    val displayContent = content
     // [T-android-inline-parse-offmain] Theme snapshot for off-main prewarm.
     val mdColors = currentMdColors()
     var blocks by remember { mutableStateOf<List<MdBlock>>(emptyList()) }
@@ -1419,9 +1366,7 @@ private fun MarkdownBlockBody(
     // showed every tick flushing. `rawText` arriving here is already paced by
     // the VM, so the fragment just renders it directly; parse stays off-main
     // below.
-    val displayContent by produceState(initialValue = rawText, rawText) {
-        snapshotFlow { rawText }.conflate().collect { value = it }
-    }
+    val displayContent = rawText
     // [T-android-inline-parse-offmain] Snapshot the theme colors in
     // composition so the Default-thread parse below can PREWARM the inline
     // caches with the exact keys RenderBlock will look up — main-thread
@@ -2353,7 +2298,7 @@ private fun findDisplayMathClose(lines: List<String>, from: Int): Int? {
  *
  * Serialising parses does NOT slow the visible stream down: a parse is at most
  * a few tens of ms and the display content is already throttled to
- * 200-2000 ms per session ([streamingThrottleFor]). What it does is bound
+ * 64–1500 ms by the host ([ChatPacing]). What it does is bound
  * peak concurrent ICU matcher + block-list allocation to one pass instead of
  * `min(N, coreCount)`, which is what turns the OOM into ordinary back-pressure.
  *

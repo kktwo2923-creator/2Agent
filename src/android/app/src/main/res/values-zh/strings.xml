@@ -2921,4 +2921,9 @@
     <string name="empty_chat_hint_per_chat">每个会话独立拥有 **workspace**、**attachments**、**offloads**、**browser** 目录 — 会话结束时清理。</string>
     <string name="empty_chat_hint_shared">所有会话共用 **shared**、**skills**、**memory**、**mounts** — 跨会话持久保留。</string>
     <string name="chat_link_session_missing">该会话已不存在</string>
+    <string name="chat_prior_prompt_58">查看上一条消息</string>
+    <string name="chat_to_latest_58">跳到最新消息</string>
+    <string name="usage_retry_58">重试</string>
+    <string name="usage_recent_58">最近一次请求</string>
+    <string name="usage_recent_note_58">— 表示服务商未上报</string>
 </resources>

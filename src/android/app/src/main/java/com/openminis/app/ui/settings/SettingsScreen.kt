@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.Feedback
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Folder
@@ -93,6 +94,7 @@ fun SettingsScreen(
     onProxiesClick: () -> Unit = {},
     onContainerDnsClick: () -> Unit = {},
     onSkillsClick: () -> Unit = {},
+    onMarketClick: () -> Unit = {},
     onTerminalClick: () -> Unit = {},
     onMemoryClick: () -> Unit = {},
     /** [T-p2-agent-settings] Settings › Agents (delegation on/off), below Memory. */
@@ -224,6 +226,14 @@ fun SettingsScreen(
                     subtitle = stringResource(R.string.settings_agents_subtitle),
                     onClick = onAgentsClick,
                     selected = selectedRow == "Agents",
+                )
+                SettingsItem(
+                    icon = Icons.Outlined.Storefront,
+                    iconColor = Color(0xFF147D70),
+                    title = "扩展中心",
+                    subtitle = "在线安装技能与插件 · 管理仓库",
+                    onClick = onMarketClick,
+                    selected = selectedRow == "Market",
                 )
                 SettingsItem(
                     icon = Icons.Outlined.Extension,

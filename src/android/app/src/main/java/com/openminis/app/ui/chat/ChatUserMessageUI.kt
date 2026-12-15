@@ -411,7 +411,7 @@ internal fun UserMessageBubble(
                     // a red withdraw button alongside. Mirrors iOS
                     // AIChatView.swift queued-bubble overlay.
                     val secondaryTextColor = ChatColors.secondaryText
-                    val userBubbleColor = ChatColors.userBubble
+                    val userBubbleColor = ChatFinish.bubbleFill()
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -419,9 +419,9 @@ internal fun UserMessageBubble(
                             textTopPx.intValue = it.positionInParent().y.toInt()
                         },
                     ) {
-                        val textColor = if (isQueued) secondaryTextColor else MaterialTheme.colorScheme.onSurface
+                        val textColor = if (isQueued) secondaryTextColor else ChatFinish.ink()
                         val bubbleBg = if (isQueued) Color.Transparent else userBubbleColor
-                        val shape = RoundedCornerShape(18.dp)
+                        val shape = if (isQueued) RoundedCornerShape(18.dp) else ChatFinish.bubble
                         val dashedStroke = if (isQueued) {
                             Modifier.drawBehind {
                                 val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
@@ -477,11 +477,13 @@ internal fun UserMessageBubble(
                                     // Arabic/Persian lines sit right inside the bubble.
                                     // The bubble itself stays on the right.
                                     style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 16.5.sp,
+                                        fontSize = 16.sp,
+                                        lineHeight = 23.sp,
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Start,
                                     ),
                                     modifier = bubbleModifier
                                         .background(bubbleBg, shape)
+                                        .then(if (isQueued) Modifier else Modifier.border(0.5.dp, ChatFinish.ink().copy(alpha = .065f), shape))
                                         .clip(shape)
                                         .then(dashedStroke)
                                         .padding(horizontal = 14.dp, vertical = 8.dp),
