@@ -156,6 +156,10 @@ internal class RecoveryTransport(
                         ctx.record(Stage.SECURITY_ERROR)
                         throw ctx.failure(RecoveryContext.SECURITY)
                     }
+                    if (attempt.stall != null && attempt.sent) {
+                        ctx.record(if (attempt.firstEvent) Stage.PROTOCOL_ERROR else Stage.TIME_LIMIT)
+                        throw ctx.failure(if (attempt.firstEvent) RecoveryContext.INTERRUPTED else RecoveryContext.TIMEOUT)
+                    }
                     if (attempt.sent || attempt.stage == Stage.HEADERS || ctx.output) {
                         if (e is LLMError && attempt.stage == Stage.HEADERS && !attempt.firstEvent && ctx.manualReason == null) throw e
                         ctx.record(if (attempt.firstEvent) Stage.PROTOCOL_ERROR else Stage.UNKNOWN_DELIVERY)
@@ -166,7 +170,10 @@ internal class RecoveryTransport(
                     if (dns) ctx.record(Stage.DNS_ERROR)
                     if (tcp) ctx.record(Stage.TCP_ERROR)
                     val changed = network.state.value.generation != generation || NetworkRuntime.snapshot.generation != ctx.policyGeneration
-                    val retryable = (changed && e is IOException) || tcp || (dns && (network.state.value.generation != generation ||
+                    // A request that failed before requestHeadersStart was never written;
+                    // a reused/reset connection at that point is safe to redial.
+                    val preWrite = !attempt.sent && e is IOException && attempt.stage == Stage.WRITE_GATE
+                    val retryable = preWrite || (changed && e is IOException) || tcp || (dns && (network.state.value.generation != generation ||
                         generateSequence<Throwable>(e) { it.cause }.take(8).any { it is SocketTimeoutException }))
                     if (!ctx.retry || !ctx.permitted() || !retryable || !ctx.available() || attempt.stall != null) {
                         ctx.record(Stage.UNSENT_STOP)

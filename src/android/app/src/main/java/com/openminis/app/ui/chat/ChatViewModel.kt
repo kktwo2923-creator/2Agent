@@ -12708,7 +12708,9 @@ class ChatViewModel(
         val detail = when (actual) {
             is LLMError.InvalidApiKey -> "认证或授权失败，请检查提供商设置。"
             is LLMError.RateLimited -> "服务正在限流，请稍后再试。"
-            is LLMError.ProviderError -> if (actual.httpStatus in listOf(400,413,422)) "参数或上下文被服务拒绝，请检查输入。" else interruption.text
+            is LLMError.ProviderError -> if (actual.httpStatus in listOf(400,413,422)) "参数或上下文被服务拒绝，请检查输入。" else actual.detail.ifBlank { interruption.text }
+            is LLMError.TransientError -> actual.detail.ifBlank { interruption.text }
+            is com.openminis.app.provider.openai.StreamDeliveryUnknown -> actual.message ?: interruption.text
             else -> interruption.text
         }
         throw LLMError.ProviderError(detail)

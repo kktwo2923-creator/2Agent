@@ -2,9 +2,9 @@
 
 # 2Agent
 
-> [Download 1.16.10 (60) · Android ARM64](https://github.com/kktwo2923-creator/2Agent/releases/tag/v1.16.10) · [Upgrade notes and known issues](docs/RELEASE-60.md) · [Network and composer bar](docs/RELEASE-59.md) · [Core profiles](docs/CORE-PROFILES.md)
+> [Download 1.16.11 (61) · Android ARM64](https://github.com/kktwo2923-creator/2Agent/releases/tag/v1.16.11) · [Upgrade notes and known issues](docs/RELEASE-61.md) · [Network and composer bar](docs/RELEASE-59.md) · [Core profiles](docs/CORE-PROFILES.md)
 >
-> Test-signed APK (`com.ktwo.a2agent`). Updates builds 57–59 with the same certificate. Installs separately from 54 without migrating its data. Back up first and keep your old app. Known issues include stale usage statistics, mention replacement and missing final characters during retries.
+> Test-signed APK (`com.ktwo.a2agent`). Updates builds 57–60 with the same certificate. Installs separately from 54 without migrating its data. Back up first and keep your old app. Known issues include stale usage statistics, mention replacement and missing final characters during retries.
 
 [简体中文](README.md) · **English** · [Build](BUILDING.md) · [Architecture](docs/ARCHITECTURE.md) · [GPL v3](LICENSE)
 

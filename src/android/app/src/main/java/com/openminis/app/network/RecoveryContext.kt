@@ -19,8 +19,9 @@ internal class RecoveryContext(
     companion object Key : CoroutineContext.Key<RecoveryContext> {
         const val WINDOW = 30_000L
         const val ATTEMPTS = 3
-        const val UNKNOWN = "请求可能已送达，重发可能重复计费。"
-        const val INTERRUPTED = "回复中断，请求可能已送达，重发可能重复计费。"
+        const val UNKNOWN = "连接中断，未收到完整回复；请求可能已送达，已停止自动重发。请确认后手动重试。"
+        const val INTERRUPTED = "回复中断，请求可能已送达，已停止自动重发。请确认后手动继续。"
+        const val TIMEOUT = "等待服务端响应超时，尚未收到回复；已停止自动重发，请稍后手动重试。"
         const val UNSENT = "连接未恢复，请检查网络后手动重试。"
         const val SECURITY = "安全连接失败，请检查证书和网络设置。"
         fun backoff(attempt: Int): Long = if (attempt == 1) Random.nextLong(400, 601) else Random.nextLong(1200, 1801)

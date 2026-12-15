@@ -1675,8 +1675,10 @@ class OpenAIProvider private constructor(
             // This is the unguarded path (custom endpoints/images/non-interactive calls).
             // Never loop the bare POST: execute() cannot prove it was not written.
             com.openminis.app.provider.TlsFailure.toLLMError(e,basePath)?.let { throw it }
-            if (e is java.net.SocketException) throw StreamDeliveryUnknown()
-            throw e
+            if (e is java.net.SocketException && watchState.writeStarted.get()) throw StreamDeliveryUnknown()
+            // Headers never started: nothing reached the endpoint, so the normal
+            // same-model retry is safe and avoids a misleading "may have been sent".
+            throw LLMError.NetworkError(e)
         } finally {
             headersArrived.set(true)
             ttfbWatchdog.cancel()
@@ -4917,6 +4919,9 @@ internal class StreamDeliveryUnknown : IOException("网络连接意外中断，�
 private class CallWatchState {
     /** Set by requestBodyEnd — the moment upload finished (monotonic nanos). */
     val uploadDoneAtNanos = java.util.concurrent.atomic.AtomicLong(0L)
+    /** True once OkHttp starts writing headers. Before this, a connection
+     * abort cannot have delivered bytes to the endpoint. */
+    val writeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
     /** Physical connection serving this call, captured at connectionAcquired. */
     val connection = java.util.concurrent.atomic.AtomicReference<okhttp3.Connection?>(null)
 }
@@ -5063,6 +5068,7 @@ private class OkHttpNetTraceListener : com.openminis.app.network.LlmCallSummaryL
     }
 
     override fun requestHeadersStart(call: Call) {
+        call.request().tag(CallWatchState::class.java)?.writeStarted?.set(true)
         com.openminis.app.logging.AppLogger.info(
             tag,
             "[${callTag(call)}] +${ms()}ms requestHeadersStart"

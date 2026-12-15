@@ -67,6 +67,11 @@ internal class RecoveryAttempt(
     @Synchronized fun permitWrite() {
         if (!valid()) throw IOException("write denied")
         writeAt = ctx.clock()
+        mark(Stage.WRITE_GATE)
+    }
+    /** Bytes are not considered sent until OkHttp begins writing the headers. */
+    @Synchronized private fun headersStarted() {
+        if (closed || sent) return
         sent = true
         ctx.sending()
     }
@@ -138,7 +143,10 @@ internal class RecoveryAttempt(
     }
     override fun secureConnectStart(call: Call) { tls = true; mark(Stage.TLS) }
     override fun connectionAcquired(call: Call, connection: Connection) = mark(Stage.ACQUIRED)
-    override fun requestHeadersStart(call: Call) = mark(Stage.HEADERS_WRITE)
+    override fun requestHeadersStart(call: Call) {
+        headersStarted()
+        mark(Stage.HEADERS_WRITE)
+    }
     override fun requestBodyEnd(call: Call, byteCount: Long) { uploadEnd = ctx.clock(); mark(Stage.UPLOADED) }
     override fun responseHeadersEnd(call: Call, response: Response) { if (response.code >= 200) mark(Stage.HEADERS) }
 }

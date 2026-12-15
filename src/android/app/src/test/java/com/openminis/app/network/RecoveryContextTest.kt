@@ -20,11 +20,13 @@ class RecoveryContextTest {
         val c2 = context()
         val b = attempt(c2)
         b.permitWrite()
-        assertFalse(c2.definitelyUnsent)
-        now += 90_000
-        assertFalse(b.expire())
+        // Passing the write gate alone is not delivery: request headers have not
+        // started yet, so an expired attempt must still be refused.
+        assertTrue(c2.definitelyUnsent)
+        assertEquals(0, c2.exchanges)
+        b.close()
         assertThrows(IOException::class.java) { b.permitWrite() }
-        assertEquals(1, c2.exchanges)
+        assertEquals(0, c2.exchanges)
     }
 
     @Test fun neverWriteOnLateTimerOrCancellation() {

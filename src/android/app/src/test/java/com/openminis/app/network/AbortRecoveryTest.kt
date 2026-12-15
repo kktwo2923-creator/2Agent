@@ -77,6 +77,13 @@ class AbortRecoveryTest {
         assertEquals(RecoveryContext.INTERRUPTED,c.manualReason)
         assertEquals(1, c.attempts); assertEquals(1,server.requestCount)
     }
+    @Test fun timeoutBeforeAnyResponseIsReportedAsTimeoutNotUnknownDelivery() = runBlocking {
+        server.enqueue(MockResponse().setHeadersDelay(5, java.util.concurrent.TimeUnit.SECONDS).setBody("late"))
+        val t = RecoveryTransport(c, { good }, 250, 250, 3000)
+        assertTrue(runCatching { t.run(request) { _, _ -> error("unexpected") } }.isFailure)
+        assertEquals(RecoveryContext.TIMEOUT, c.manualReason)
+        assertEquals(1, server.requestCount)
+    }
     @Test fun disabledMeansSingleAttempt() = runBlocking {
         val state=RecoveryContext({},retry=false).apply { begin() }
         val t = RecoveryTransport(state, {broken(::cut)},3000,3000,3000)

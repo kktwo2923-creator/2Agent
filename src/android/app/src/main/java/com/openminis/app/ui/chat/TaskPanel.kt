@@ -20,13 +20,18 @@ private fun label(s:GoalState) = when(s.status) {
     else -> "目标进行中"
 }
 
+/** The strip above the composer is only for a currently running goal.
+ * Paused/done goals stay saved in GoalSheet (open from chat menu) but do not
+ * leave a permanent bar after the turn/goal has ended. */
+internal fun activeTaskGoal(goal: GoalState?): GoalState? = goal?.takeIf { it.status == "active" }
+
 @Composable internal fun TaskStrip(vm: ChatViewModel, open: () -> Unit) {
     val state by vm.taskControl.goal.collectAsState()
     val pending by vm.taskControl.interrupted.collectAsState()
     val working by vm.isStreaming.collectAsState()
     val status by vm.taskControl.status.collectAsState()
     val saved by vm.taskControl.saved.collectAsState()
-    val goal = state
+    val goal = activeTaskGoal(state)
     val issue = pending
     if (vm.isHelper || goal == null && issue == null && status == null && saved) return
     Surface(Modifier.fillMaxWidth().padding(bottom=6.dp),shape=RoundedCornerShape(18.dp), color=MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -38,8 +43,7 @@ private fun label(s:GoalState) = when(s.status) {
                     Text("${label(goal)} · 额外 ${goal.used}/${goal.limit} 轮",style=MaterialTheme.typography.labelMedium,color=ChatFinish.accent())
                     Text(goal.target,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
                 }
-                if (goal.status == "active") TextButton(onClick={ vm.pauseChatGoal() }) { Text("暂停") }
-                else TextButton(onClick=open) { Text("查看") }
+                TextButton(onClick={ vm.pauseChatGoal() }) { Text("暂停") }
             }
             if (status != null || issue != null) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Text(status ?: issue?.text.orEmpty(),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)

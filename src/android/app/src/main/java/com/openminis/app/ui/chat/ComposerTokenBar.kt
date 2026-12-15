@@ -1,6 +1,8 @@
 package com.openminis.app.ui.chat
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -27,7 +29,6 @@ import com.openminis.app.R
 
 /** Stable one-line meter below the input card. It is purely derived from the
  * full in-memory conversation plus one low-frequency usage snapshot. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ComposerTokenBar(vm: ChatViewModel, hidden: Boolean, onDetails: () -> Unit) {
     val counts by vm.composerCounts.collectAsState()
@@ -52,32 +53,55 @@ internal fun ComposerTokenBar(vm: ChatViewModel, hidden: Boolean, onDetails: () 
         .clearAndSetSemantics { contentDescription = spoken }
     BoxWithConstraints(Modifier.fillMaxWidth().then(action).padding(horizontal = 3.dp, vertical = 5.dp)) {
         val density = androidx.compose.ui.platform.LocalDensity.current
-        val font = remember(left, middle, percent, maxWidth, density.density, density.fontScale, base, measurer) {
-            fun fits(size: Float): Boolean {
-                val style = base.copy(fontSize = size.sp)
-                fun w(text: String) = measurer.measure(text, style, softWrap = false, maxLines = 1).size.width
-                return w(left) + w(middle) + w(percent) + with(density) { 65.dp.roundToPx() } <= constraints.maxWidth
-            }
-            when { fits(13f) -> 13.sp; fits(12f) -> 12.sp; else -> 11.5.sp }
+        val fixedWidth = with(density) { 68.dp.roundToPx() }
+        // Never wrap the meter onto a second line. Shrink until the three
+        // groups fit; only for extreme font scales fall back to one scrollable row.
+        val layout = remember(left, middle, percent, constraints.maxWidth, density.density, density.fontScale, base, measurer) {
+            fun width(text: String, size: Float) = measurer.measure(
+                text, base.copy(fontSize = size.sp), softWrap = false, maxLines = 1,
+            ).size.width
+            val sizes = listOf(13f, 12.5f, 12f, 11.5f, 11f, 10.5f, 10f, 9.5f, 9f)
+            val chosen = sizes.firstOrNull { size ->
+                width(left, size) + width(middle, size) + width(percent, size) + fixedWidth <= constraints.maxWidth
+            } ?: 9f
+            val stillWide = width(left, chosen) + width(middle, chosen) + width(percent, chosen) + fixedWidth > constraints.maxWidth
+            chosen to stillWide
         }
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(3.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        val fontPx = layout.first
+        val font = fontPx.sp
+        val overflow = layout.second
+        val scroll = rememberScrollState()
+        Row(
+            modifier = if (overflow) Modifier.horizontalScroll(scroll) else Modifier.fillMaxWidth(),
+            horizontalArrangement = if (overflow) Arrangement.spacedBy(10.dp) else Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 5.dp)) {
                 Icon(Icons.Outlined.Replay, null, Modifier.size(14.dp), tint = accent)
-                Spacer(Modifier.width(3.dp)); Text(left, style = base.copy(fontSize = font, lineHeight = (font.value+4f).sp))
+                Spacer(Modifier.width(3.dp))
+                Text(left, style = base.copy(fontSize = font, lineHeight = (fontPx + 4f).sp), maxLines = 1, softWrap = false)
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 5.dp)) {
                 Canvas(Modifier.size(12.dp)) {
-                    for (i in 0..2) { val x = size.width * (.15f + i * .35f); drawLine(accent, Offset(x, size.height * .9f), Offset(x, size.height * (.67f - i * .27f)), size.width * .095f, StrokeCap.Round) }
+                    for (i in 0..2) {
+                        val x = size.width * (.15f + i * .35f)
+                        drawLine(
+                            accent, Offset(x, size.height * .9f),
+                            Offset(x, size.height * (.67f - i * .27f)), size.width * .095f, StrokeCap.Round,
+                        )
+                    }
                 }
-                Spacer(Modifier.width(4.dp)); Text(middle, style = base.copy(fontSize = font, lineHeight = (font.value+4f).sp))
+                Spacer(Modifier.width(4.dp))
+                Text(middle, style = base.copy(fontSize = font, lineHeight = (fontPx + 4f).sp), maxLines = 1, softWrap = false)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Canvas(Modifier.size(13.dp).padding(1.dp)) {
-                    val stroke = size.minDimension * .135f; drawCircle(accent.copy(alpha = .2f), style = Stroke(width = stroke))
+                    val stroke = size.minDimension * .135f
+                    drawCircle(accent.copy(alpha = .2f), style = Stroke(width = stroke))
                     progress?.let { drawArc(accent, -90f, 360f * it.toFloat(), false, style = Stroke(width = stroke, cap = StrokeCap.Round)) }
                 }
-                Spacer(Modifier.width(4.dp)); Text(percent, style = base.copy(fontSize = font, lineHeight = (font.value+4f).sp))
+                Spacer(Modifier.width(4.dp))
+                Text(percent, style = base.copy(fontSize = font, lineHeight = (fontPx + 4f).sp), maxLines = 1, softWrap = false)
             }
         }
     }
