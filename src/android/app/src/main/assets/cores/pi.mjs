@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/*! @earendil-works/{pi-agent-core,pi-ai,pi-schema} 1.9.1 + host NDJSON adapter
+/*! @earendil-works/{pi-agent-core,pi-ai,pi-schema} 1.10.0 + host NDJSON adapter
 MIT License
 
 Copyright (c) 2026 Earendil Inc.

@@ -22,7 +22,7 @@ const {build} = await import('esbuild');
 const result = await build({
   entryPoints: ['pi-entry.mjs'], outfile: out, platform:'node',target:'node22.19',format:'esm',
   bundle:true, minify:false, treeShaking:true, legalComments:'inline', metafile:true, write:false,
-  banner:{js: `/*! @earendil-works/{pi-agent-core,pi-ai,pi-schema} 1.9.1 + host NDJSON adapter\n${license}\n\n${typebox}\n*/`},
+  banner:{js: `/*! @earendil-works/{pi-agent-core,pi-ai,pi-schema} 1.10.0 + host NDJSON adapter\n${license}\n\n${typebox}\n*/`},
   plugins:[{name:'only-pi-loop',setup(ctx) {
     ctx.onResolve({filter:/^@earendil-works\/pi-agent-core$/}, () => ({path:resolve('node_modules/@earendil-works/pi-agent-core/dist/agent-loop.js')}));
     ctx.onResolve({filter:/^@earendil-works\/pi-ai$/}, () => ({path:'utils',namespace:'pi-only'}));

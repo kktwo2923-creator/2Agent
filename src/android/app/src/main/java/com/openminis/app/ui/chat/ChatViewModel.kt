@@ -750,6 +750,16 @@ class ChatViewModel(
             return if (attempt == 0 && isAbandonedRequest(e)) maxOf(base, ABANDONED_REQUEST_RETRY_DELAY_SEC) else base
         }
 
+        /** A managed recovery/HTTP failure that has no user-visible output yet may
+         * be retried automatically, bounded by AUTO_RETRY_DELAYS_SEC. Auth,
+         * validation and rate-limit errors keep their dedicated paths. */
+        internal fun isAutoRetryableFailure(error: Throwable): Boolean {
+            if (error is com.openminis.app.data.model.LLMError.ProviderError) {
+                return error.httpStatus == null || error.httpStatus in 500..599
+            }
+            return error is com.openminis.app.provider.openai.StreamDeliveryUnknown
+        }
+
         /**
          * Factory for use with `viewModel(factory = ...)`. Binds the ChatViewModel
          * to a NavBackStackEntry's ViewModelStore so the streaming job survives
@@ -13613,12 +13623,13 @@ class ChatViewModel(
                 (currentProvider as? com.openminis.app.provider.openai.OpenAIProvider)?.supportsRecoveryStream == true &&
                 !com.openminis.app.provider.openai.OpenAIProvider.isCodexImageModelId(currentProvider.model.id)
             val extraGoalRequest = goalContinuation
-            val recovery = if (managed) RecoveryContext(
+            fun freshRecovery(): RecoveryContext? = if (managed) RecoveryContext(
                 onStatus = { taskControl.network(turnGen,it) }, observe = recoveryOptions.observe,
                 retry = recoveryOptions.retry && !goalContinuation, appContext = context.applicationContext,
                 permitted = { liveTurn.isLive(turnGen) && (!extraGoalRequest ||
                     taskControl.active(turnGen) && _promptQueue.value.isEmpty() && appInForeground()) },
             ) else null
+            var recovery = freshRecovery()
             if (managed) taskControl.startCall(turnGen)
             // Keep the per-collection state machine out of the outer suspend method.
             // One call per turn, same parent Job and dispatcher, no new retry owner.
@@ -13876,7 +13887,8 @@ class ChatViewModel(
                             // NEW model's reasoning decision to the OLD model.
                             thinkingLevel = if (currentProvider.model.supportsReasoning == true) _thinkingLevel.value else ThinkingLevel.OFF,
                         )
-                        if (recovery == null) requestFlow else requestFlow.flowOn(Dispatchers.IO + recovery)
+                        val flowRecovery = recovery
+                        if (flowRecovery == null) requestFlow else requestFlow.flowOn(Dispatchers.IO + flowRecovery)
                     }
                     attemptUsage = null
                     lastUsage = null
@@ -14459,8 +14471,66 @@ class ChatViewModel(
                     // cannot drain the failed attempt's reasoning back onto the bubble.
                     releaseThinking(discard = true)
                     val actual = unwrapFlowException(e)
-                    if (recovery?.handled == true || managedGoal ||
-                        (interactive && !isHelper && actual is com.openminis.app.provider.openai.StreamDeliveryUnknown)) {
+                    val managedInterruption = recovery?.handled == true || managedGoal ||
+                        (interactive && !isHelper && actual is com.openminis.app.provider.openai.StreamDeliveryUnknown)
+                    val autoRetryProvider = managedInterruption && interactive && !isHelper && !managedGoal &&
+                        recoveryOptions.retry && !goalContinuation &&
+                        retryAttempt < AUTO_RETRY_DELAYS_SEC.size &&
+                        isAutoRetryableFailure(actual)
+                    if (autoRetryProvider) {
+                        val retryNumber = retryAttempt + 1
+                        val delaySec = autoRetryDelaySec(retryAttempt, actual)
+                        val errDesc = actual.message ?: actual.javaClass.simpleName
+                        retryAttempt = retryNumber
+                        if (retryCause == null) retryCause = actual as? com.openminis.app.data.model.LLMError
+                        AppLogger.warning(TAG_STREAM, "[AutoRetry] managed failure on ${currentProvider.model.displayName}, retry $retryNumber/${AUTO_RETRY_DELAYS_SEC.size} in ${delaySec}s: $errDesc")
+                        withContext(Dispatchers.Main) {
+                            _autoRetryAttempt.value = retryNumber
+                            _autoRetryMax.value = AUTO_RETRY_DELAYS_SEC.size
+                            _retryLog.value = RetryLog.append(
+                                _retryLog.value,
+                                attempt = retryNumber,
+                                maxAttempts = AUTO_RETRY_DELAYS_SEC.size,
+                                atMs = System.currentTimeMillis(),
+                                error = errDesc,
+                                model = currentProvider.model.displayName,
+                                endpoint = _providerName.value.ifBlank { null },
+                                delaySec = delaySec,
+                            )
+                            updateAssistantMessage(
+                                assistantId, accumulatedText + turnTextSb.toString(), true, allToolBlocks,
+                                isAwaitingModelResponse = true,
+                            )
+                        }
+                        try {
+                            for (remaining in delaySec downTo 1) {
+                                _autoRetryCountdown.value = remaining
+                                kotlinx.coroutines.delay(1000)
+                            }
+                        } catch (ce: CancellationException) {
+                            _autoRetryAttempt.value = 0
+                            throw ce
+                        } finally {
+                            _autoRetryCountdown.value = 0
+                        }
+                        withContext(Dispatchers.Main) { clearInlineError() }
+                        taskControl.network(turnGen, null)
+                        recovery = freshRecovery()
+                        if (managed) taskControl.startCall(turnGen)
+                        resetFailedAttempt = true
+                        turnTextSb.setLength(0)
+                        lastFlushedLen = 0
+                        lastUiUpdateMs = 0L
+                        currentTextBlockSb = null
+                        turnTextBlockIdx = -1
+                        turnThinking.clear()
+                        toolCalls.clear()
+                        toolCallSignatures.clear()
+                        lastFileToolInputMs = 0L
+                        lastOtherToolInputMs = 0L
+                        continue
+                    }
+                    if (managedInterruption) {
                         settleManagedFailure(turnGen,turn,recovery,actual,managedGoal,rateLimitRetried || !recoveryOptions.retryRateLimit,turnTextSb,
                             allToolBlocks,turnStartBlockIndex,assistantId,accumulatedText)
                         rateLimitRetried = true

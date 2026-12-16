@@ -4,9 +4,9 @@
 
 <h1 align="center">2Agent</h1>
 
-> [下载 1.16.11（61）· Android ARM64](https://github.com/kktwo2923-creator/2Agent/releases/tag/v1.16.11) · [升级说明与已知问题](docs/RELEASE-61.md) · [网络与输入栏更新](docs/RELEASE-59.md) · [扩展中心](docs/EXTENSIONS.md) · [三核心](docs/CORE-PROFILES.md)
+> [下载 1.16.13（63）· Android ARM64](https://github.com/kktwo2923-creator/2Agent/releases/tag/v1.16.13) · [升级说明与已知问题](docs/RELEASE-63.md) · [网络与输入栏更新](docs/RELEASE-59.md) · [扩展中心](docs/EXTENSIONS.md) · [三核心](docs/CORE-PROFILES.md)
 >
-> 使用测试签名，应用 ID 为 `com.ktwo.a2agent`。可覆盖同签名的 57/58/59/60；与 54 独立安装，不自动迁移旧版数据。请先备份，勿卸载旧版。
+> 使用测试签名，应用 ID 为 `com.ktwo.a2agent`。可覆盖同签名的 57–62；与 54 独立安装，不自动迁移旧版数据。请先备份，勿卸载旧版。
 
 <p align="center">在同一个 Android 对话中切换 Minis、FreeHand 和 Pi，继续使用原来的模型、记录和工作目录。</p>
 
@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-2758D9.svg" alt="GPL v3"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-218862.svg" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-374151.svg" alt="arm64-v8a">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.16.11%20(61)-6254DD.svg" alt="1.16.11 (61)"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.16.13%20(63)-6254DD.svg" alt="1.16.13 (63)"></a>
 </p>
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="BUILDING.md">源码构建</a> · <a href="CHANGELOG.md">更新记录</a> · <a href="SECURITY.md">安全说明</a></p>
@@ -26,8 +26,8 @@
 | 核心 | 运行方式 | 工具调度 |
 | --- | --- | --- |
 | **Minis** | 默认的 Kotlin 原生循环 | 支持并行调用和读写顺序控制 |
-| **FreeHand** | Python 运行 Microsoft FreeHand 0.1.5 的 `Agent.run_turn()` | 逐项向宿主请求工具 |
-| **Pi** | Node.js 运行 Pi Agent Core 1.9.1 的 `runAgentLoop()` | 按调用顺序等待宿主回执 |
+| **FreeHand** | Python 运行 Microsoft FreeHand 0.1.5 runtime（上游 main `5f69ac95`）的 `Agent.run_turn()` | 逐项向宿主请求工具 |
+| **Pi** | Node.js 运行 Pi Agent Core 1.10.0 的 `runAgentLoop()` | 按调用顺序等待宿主回执 |
 
 核心决定下一步请求模型、使用工具还是结束。Android 宿主负责模型连接、流式输出、对话持久化、上下文压缩、权限确认与用量统计。切换核心不会替换模型，也不需要复制聊天记录。外部核心接入的是调度循环，不是两套完整的命令行客户端。
 

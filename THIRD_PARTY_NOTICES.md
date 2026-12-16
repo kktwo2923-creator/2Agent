@@ -11,8 +11,8 @@
 
 | 组件 | 来源和许可 |
 | --- | --- |
-| FreeHand 0.1.5 | [Microsoft FreeHand](https://github.com/microsoft/FreeHand) · MIT，见 [许可证](src/android/app/src/main/assets/cores/FREEHAND-LICENSE) 和 [附带声明](src/android/app/src/main/assets/cores/THIRD_PARTY_NOTICES.md) |
-| Pi 1.9.1 | [Earendil Pi](https://github.com/earendil-works/pi/tree/v1.9.1) · MIT，见 [Pi 许可](tools/pi/pi.LICENSE)；TypeBox 的 MIT 声明保留在 [打包入口](src/android/app/src/main/assets/cores/pi.mjs) 头部 |
+| FreeHand 0.1.5 runtime（上游 main `5f69ac95`） | [Microsoft FreeHand](https://github.com/microsoft/FreeHand/tree/5f69ac95d79d240df9461400c0311749f21e3982) · MIT，见 [许可证](src/android/app/src/main/assets/cores/FREEHAND-LICENSE) 和 [附带声明](src/android/app/src/main/assets/cores/THIRD_PARTY_NOTICES.md) |
+| Pi 1.10.0 | [Earendil Pi](https://github.com/earendil-works/pi/tree/v1.10.0) · MIT，见 [Pi 许可](tools/pi/pi.LICENSE)；TypeBox 的 MIT 声明保留在 [打包入口](src/android/app/src/main/assets/cores/pi.mjs) 头部 |
 | Python 3.12.16 | [CPython](https://github.com/python/cpython/tree/v3.12.16) · [PSF 及相关声明](docs/licenses/CPython.txt)，含标准库与 MCP 使用的 logging 模块 |
 | Node.js 22.23.5 | [Node.js](https://github.com/nodejs/node/tree/v22.23.5) · [MIT 与附带依赖许可](https://github.com/nodejs/node/blob/v22.23.5/LICENSE) |
 | 运行库和数据 | [Alpine aports](https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.21-stable/main) 中的 musl、OpenSSL、ICU、zlib、GCC 运行库等；[下载锁](tools/dependencies.json) 记录归档、提取项及软件包许可字段。基础归档只提取运行依赖和 CA 证书，不内置独立系统。GCC 组件另见 [Runtime Library Exception](https://www.gnu.org/licenses/gcc-exception-3.1.html) |
@@ -26,4 +26,4 @@
 
 ## Execution profiles (56)
 
-Adapted from Microsoft FreeHand 0.1.5 (MIT, Copyright Microsoft Corporation) and Pi Coding Agent 1.9.1 (MIT, Copyright 2026 Earendil Inc.). See [profile notes](docs/CORE-PROFILES.md), [FreeHand license](src/android/app/src/main/assets/cores/FREEHAND-LICENSE) and [Pi license](tools/pi/pi.LICENSE).
+Adapted from Microsoft FreeHand 0.1.5 runtime (MIT, Copyright Microsoft Corporation; upstream main 5f69ac95) and Pi Coding Agent 1.10.0 (MIT, Copyright 2026 Earendil Inc.). See [profile notes](docs/CORE-PROFILES.md), [FreeHand license](src/android/app/src/main/assets/cores/FREEHAND-LICENSE) and [Pi license](tools/pi/pi.LICENSE).

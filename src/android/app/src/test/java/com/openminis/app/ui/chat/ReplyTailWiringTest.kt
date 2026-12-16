@@ -43,7 +43,7 @@ class ReplyTailWiringTest {
             "liveTurn.isLive(turnGen)", "updateAssistantMessage(thinkingAssistantId, accumulatedText, true, allToolBlocks,",
             "isAwaitingModelResponse = true, pacedText = true", "val replyTail = ReplyTail()",
             "currentProvider.streamMessage(", "turnChunks.collect", "throw finalError")
-        assertEquals(5, attempt.split("resetFailedAttempt = true").size - 1)
+        assertEquals(6, attempt.split("resetFailedAttempt = true").size - 1)
         ordered(attempt, "turnThinking.resetBeforeRetry", "isAwaitingModelResponse = true", "turnTextSb.setLength(0)")
         ordered(attempt, "FallbackNoticeBlocks.put", "uncommittedBlocksFrom = assistantId to turnStartBlockIndex", "turnTextSb.setLength(0)")
     }
