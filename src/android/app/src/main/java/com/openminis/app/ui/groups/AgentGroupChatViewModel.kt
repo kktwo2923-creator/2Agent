@@ -11,6 +11,7 @@ import com.openminis.app.agent.groups.AgentGroupOrchestrator
 import com.openminis.app.agent.groups.AgentGroupRepositoryProvider
 import com.openminis.app.agent.groups.AgentGroupRules
 import com.openminis.app.agent.groups.GroupBudget
+import com.openminis.app.agent.groups.GroupTextRoute
 import com.openminis.app.agent.groups.GroupMember
 import com.openminis.app.agent.groups.GroupMessage
 import com.openminis.app.agent.groups.GroupRoutingMode
@@ -62,6 +63,11 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var turnJob: Job? = null
+    private var savingSettings = false
+
+    private fun textModelGroups(): List<Pair<String, String>> = repo.config.value.modelGroups
+        .filter { group -> repo.availableMemberEntries(group).any(GroupTextRoute::eligible) }
+        .map { it.id to it.name }
 
     fun open(groupId: String) {
         if (groupId.isBlank()) return
@@ -73,7 +79,7 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
             val roster = runCatching { repo.subAgents }.getOrDefault(emptyList())
             val names = roster.associate { it.id to it.name }
             val modelGroups = runCatching {
-                repo.config.value.modelGroups.map { it.id to it.name }
+                textModelGroups()
             }.getOrDefault(emptyList())
             val group = runCatching { store.group(groupId) }.getOrNull()
             val messages = runCatching { store.messages(groupId) }.getOrDefault(emptyList())
@@ -89,18 +95,18 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun send(rawText: String) {
+    fun send(rawText: String): Boolean {
         val snapshot = _state.value
         val groupId = snapshot.groupId
-        val group = snapshot.group ?: return
-        if (snapshot.running) return
+        val group = snapshot.group ?: return false
+        if (snapshot.running || savingSettings) return false
         val text = rawText.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty()) return false
         if (group.status != GroupStatus.ACTIVE) {
             _state.update {
                 it.copy(notice = "群组当前为${group.status.label}，请先恢复为进行中。")
             }
-            return
+            return false
         }
         val rosterNames = snapshot.rosterNames.ifEmpty {
             snapshot.roster.associate { it.id to it.name }
@@ -216,6 +222,7 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        return true
     }
 
     fun stop() {
@@ -233,9 +240,9 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
         turnJob = null
         viewModelScope.launch(Dispatchers.IO) {
             job?.cancelAndJoin()
-            val current = runCatching { store.group(groupId) }.getOrNull() ?: return@launch
-            val updated = AgentGroupRules.setStatus(current, GroupStatus.PAUSED)
-            runCatching { store.save(updated) }
+            val updated = runCatching {
+                store.updateExisting(groupId) { AgentGroupRules.setStatus(it, GroupStatus.PAUSED) }
+            }.getOrNull() ?: return@launch
             val messages = runCatching { store.messages(groupId) }.getOrDefault(_state.value.messages)
             _state.update {
                 it.copy(
@@ -266,40 +273,45 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
         budget: GroupBudget,
         onDone: (String?) -> Unit = {},
     ) {
+        if (savingSettings || _state.value.running || turnJob?.isActive == true) {
+            onDone("请先停止本轮，或等待当前操作结束后再修改设置。")
+            return
+        }
         val groupId = _state.value.groupId
-        viewModelScope.launch(Dispatchers.IO) {
-            val current = runCatching { store.group(groupId) }.getOrNull()
-            val outcome = runCatching {
-                requireNotNull(current) { "群组不存在。" }
-                val edited = AgentGroupRules.editSettings(
-                    group = current,
-                    name = name,
-                    goal = goal,
-                    memo = memo,
-                    routing = routing,
-                    leadId = leadId,
-                    members = members,
-                    handoffLimit = handoffLimit,
-                    budget = budget,
-                )
-                store.save(edited)
-                edited
+        savingSettings = true
+        viewModelScope.launch {
+            try {
+                val outcome = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val available = textModelGroups()
+                        val edited = store.updateExisting(groupId) { current ->
+                            val next = AgentGroupRules.editSettings(
+                                current, name, goal, memo, routing, leadId, members, handoffLimit, budget,
+                            )
+                            require(next.members.all { seat ->
+                                seat.modelGroupId == null || available.any { it.first == seat.modelGroupId }
+                            }) { "有成员指定的模型组不可用，请重新选择文本模型组。" }
+                            next
+                        } ?: error("群组不存在。")
+                        edited to available
+                    }
+                }
+                outcome.getOrNull()?.let { (edited, available) ->
+                    _state.update { it.copy(group = edited, modelGroups = available, notice = null) }
+                }
+                onDone(outcome.exceptionOrNull()?.let { it.message ?: "设置保存失败。" })
+            } finally {
+                savingSettings = false
             }
-            val error = outcome.exceptionOrNull()?.message
-            val edited = outcome.getOrNull()
-            if (edited != null) {
-                _state.update { it.copy(group = edited, notice = null) }
-            }
-            withContext(Dispatchers.Main) { onDone(error) }
         }
     }
 
     fun setStatus(status: GroupStatus) {
         val groupId = _state.value.groupId
         viewModelScope.launch(Dispatchers.IO) {
-            val current = runCatching { store.group(groupId) }.getOrNull() ?: return@launch
-            val updated = AgentGroupRules.setStatus(current, status)
-            runCatching { store.save(updated) }
+            val updated = runCatching {
+                store.updateExisting(groupId) { AgentGroupRules.setStatus(it, status) }
+            }.getOrNull() ?: return@launch
             _state.update { it.copy(group = updated, notice = null) }
         }
     }
@@ -309,11 +321,8 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
         val clean = title.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val current = runCatching { store.group(groupId) }.getOrNull() ?: return@launch
             val outcome = runCatching {
-                val updated = AgentGroupEngine.putTask(current, GroupTask(title = clean))
-                store.save(updated)
-                updated
+                store.updateExisting(groupId) { AgentGroupEngine.putTask(it, GroupTask(title = clean)) }
             }
             outcome.getOrNull()?.let { updated -> _state.update { it.copy(group = updated) } }
             outcome.exceptionOrNull()?.message?.let { msg -> _state.update { it.copy(notice = msg) } }
@@ -323,17 +332,16 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
     fun cycleTask(taskId: String) {
         val groupId = _state.value.groupId
         viewModelScope.launch(Dispatchers.IO) {
-            val current = runCatching { store.group(groupId) }.getOrNull() ?: return@launch
-            val task = current.tasks.firstOrNull { it.id == taskId } ?: return@launch
-            val next = when (task.status) {
-                GroupTaskStatus.TODO -> GroupTaskStatus.DOING
-                GroupTaskStatus.DOING -> GroupTaskStatus.DONE
-                GroupTaskStatus.DONE -> GroupTaskStatus.TODO
-            }
             val outcome = runCatching {
-                val updated = AgentGroupEngine.moveTask(current, taskId, next)
-                store.save(updated)
-                updated
+                store.updateExisting(groupId) { current ->
+                    val task = current.tasks.firstOrNull { it.id == taskId } ?: return@updateExisting current
+                    val next = when (task.status) {
+                        GroupTaskStatus.TODO -> GroupTaskStatus.DOING
+                        GroupTaskStatus.DOING -> GroupTaskStatus.DONE
+                        GroupTaskStatus.DONE -> GroupTaskStatus.TODO
+                    }
+                    AgentGroupEngine.moveTask(current, taskId, next)
+                }
             }
             outcome.getOrNull()?.let { updated -> _state.update { it.copy(group = updated) } }
         }
@@ -342,11 +350,8 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
     fun removeTask(taskId: String) {
         val groupId = _state.value.groupId
         viewModelScope.launch(Dispatchers.IO) {
-            val current = runCatching { store.group(groupId) }.getOrNull() ?: return@launch
             val outcome = runCatching {
-                val updated = AgentGroupEngine.removeTask(current, taskId)
-                store.save(updated)
-                updated
+                store.updateExisting(groupId) { AgentGroupEngine.removeTask(it, taskId) }
             }
             outcome.getOrNull()?.let { updated -> _state.update { it.copy(group = updated) } }
         }

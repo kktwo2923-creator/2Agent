@@ -2,6 +2,8 @@ package com.openminis.app.agent.groups
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.charset.CharacterCodingException
 
 /**
  * JSON file store for Agent Groups. One metadata file and one transcript file per
@@ -24,7 +26,9 @@ import java.io.FileOutputStream
  * simulate a restart and read from disk.
  */
 class AgentGroupFileStore(private val dir: File) : AgentGroupStore {
-    private val lock = Any()
+    // Share the monitor used by AgentGroupStore.updateExisting: a concurrent delete
+    // must not be undone by a late read-modify-write of usage or member settings.
+    private val lock = this
     private val messageCache = HashMap<String, MutableList<GroupMessage>>()
 
     private fun safeId(id: String): Boolean =
@@ -114,17 +118,19 @@ class AgentGroupFileStore(private val dir: File) : AgentGroupStore {
         messageCache[groupId]?.let { return it.lastOrNull() }
         val file = messagesFile(groupId)
         if (!file.isFile) return null
-        val tail = runCatching { readTail(file) }.getOrNull() ?: return null
-        if (tail.isBlank()) return null
-        if (tail.trimStart().startsWith("[")) {
-            // Legacy array: the full parse also migrates the file, so keep that path.
-            return loadMessages(groupId).lastOrNull()
+        try {
+            RandomAccessFile(file, "r").use { input ->
+                val length = input.length()
+                if (length == 0L) return null
+                val block = ByteArray(minOf(length, TAIL_BLOCK_BYTES.toLong()).toInt())
+                if (startsWithArray(input, block)) return@use
+                return readTail(input, length, block)
+            }
+        } catch (_: java.io.IOException) {
+            return null
         }
-        // A tail read can start mid-line; a truncated line simply fails to decode and is skipped.
-        tail.lineSequence()
-            .filter { it.isNotBlank() }
-            .mapNotNull { AgentGroupCodec.decodeMessageLine(it) }
-            .lastOrNull()
+        // Close the reader before the existing legacy migration replaces the file.
+        loadMessages(groupId).lastOrNull()
     }
 
     override fun appendMessage(groupId: String, message: GroupMessage) = synchronized(lock) {
@@ -188,15 +194,60 @@ class AgentGroupFileStore(private val dir: File) : AgentGroupStore {
         return list
     }
 
-    private fun readTail(file: File, maxBytes: Int = 64 * 1024): String {
-        val length = file.length()
-        val from = (length - maxBytes).coerceAtLeast(0L)
-        java.io.RandomAccessFile(file, "r").use { raf ->
-            raf.seek(from)
-            val buffer = ByteArray((length - from).toInt())
-            raf.readFully(buffer)
-            return String(buffer, Charsets.UTF_8)
+    /** Check the first non-whitespace JSON byte, never a fragment of the last line. */
+    private fun startsWithArray(input: RandomAccessFile, block: ByteArray): Boolean {
+        while (true) {
+            val count = input.read(block, 0, minOf(block.size, 256))
+            if (count <= 0) return false
+            for (i in 0 until count) {
+                when (block[i].toInt()) {
+                    ' '.code, '\t'.code, '\r'.code, '\n'.code -> continue
+                    else -> return block[i].toInt() == '['.code
+                }
+            }
         }
+    }
+
+    /** Scan byte separators, not decoded chunks: a block may split a UTF-8 character. */
+    private fun readTail(input: RandomAccessFile, length: Long, block: ByteArray): GroupMessage? {
+        var position = length
+        var lineEnd = length // EOF also terminates a line without a final newline.
+        while (position > 0L) {
+            val count = minOf(position, block.size.toLong()).toInt()
+            position -= count
+            input.seek(position)
+            input.readFully(block, 0, count)
+            // At the start of the file, treat index -1 as a virtual delimiter.
+            val first = if (position == 0L) -1 else 0
+            for (i in count - 1 downTo first) {
+                if (i >= 0 && block[i] != '\n'.code.toByte() && block[i] != '\r'.code.toByte()) continue
+                val start = position + i + 1
+                val size = lineEnd - start
+                lineEnd = position + i
+                if (size <= 0L || size > MAX_PREVIEW_LINE_BYTES) continue
+                val message = if (i + 1 + size <= count) {
+                    decodePreview(block, i + 1, size.toInt())
+                } else {
+                    // Only re-read a spanning line once both boundaries and its size are known.
+                    val line = ByteArray(size.toInt())
+                    input.seek(start)
+                    input.readFully(line)
+                    decodePreview(line, 0, line.size)
+                }
+                if (message != null) return message
+            }
+        }
+        return null
+    }
+
+    private fun decodePreview(bytes: ByteArray, offset: Int, size: Int): GroupMessage? {
+        val line = try {
+            bytes.decodeToString(offset, offset + size, throwOnInvalidSequence = true).trim()
+        } catch (_: CharacterCodingException) {
+            return null
+        }
+        if (!line.startsWith('{') || !line.endsWith('}')) return null
+        return AgentGroupCodec.decodeMessageLine(line)
     }
 
     private fun appendLine(file: File, line: String) {
@@ -218,6 +269,11 @@ class AgentGroupFileStore(private val dir: File) : AgentGroupStore {
 
     companion object {
         const val MAX_MESSAGES = 2000
+        private const val TAIL_BLOCK_BYTES = 64 * 1024
+
+        // Up to six JSON bytes per UTF-16 unit (72,000 for MESSAGE_MAX), plus metadata.
+        // Skip oversized physical lines without accumulating a potentially unbounded bad tail.
+        private const val MAX_PREVIEW_LINE_BYTES = 256 * 1024
 
         /** Extra lines kept before triggering an amortized compaction rewrite. */
         const val TRIM_HEADROOM = 200

@@ -331,8 +331,7 @@ fun AgentGroupChatScreen(
                     members = group.members,
                     names = state.rosterNames,
                     onSend = {
-                        vm.send(draft)
-                        draft = ""
+                        if (vm.send(draft)) draft = ""
                     },
                     onStop = vm::stop,
                 )
@@ -1004,7 +1003,7 @@ private fun GroupSettingsDialog(
                     members.forEach { member ->
                         val label = candidates.firstOrNull { it.first == member.agentId }?.second ?: member.agentId
                         val modelName = member.modelGroupId?.let { id ->
-                            modelGroups.firstOrNull { it.first == id }?.second ?: "模型组已删除"
+                            modelGroups.firstOrNull { it.first == id }?.second ?: "模型组不可用，请重选"
                         } ?: "跟随子代理"
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1072,7 +1071,7 @@ private fun GroupSettingsDialog(
                             }
                         }
                     }
-                    Text("点头像切换 emoji；模型选择仅对这个群里的该成员生效。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("点头像切换 emoji；仅列出可用文本模型组。指定组失效时会停止发送。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("主持人", style = MaterialTheme.typography.labelMedium)
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1110,7 +1109,7 @@ private fun GroupSettingsDialog(
                         leadId,
                         members,
                         handoff,
-                        GroupBudget(totalTokens = total, dailyTokens = daily, monthlyTokens = monthly),
+                        group.budget.copy(totalTokens = total, dailyTokens = daily, monthlyTokens = monthly),
                     ) { error ->
                         if (error != null) errorText = error
                     }

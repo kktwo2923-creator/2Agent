@@ -29,7 +29,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,7 +43,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 import com.openminis.app.agent.groups.AgentGroup
 import com.openminis.app.agent.groups.GroupMember
 import com.openminis.app.agent.groups.GroupMessage
@@ -83,6 +87,20 @@ fun AgentGroupsHomePane(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // One foreground-only clock for the whole pane. It only updates Compose
+    // state; unlike vm.refresh(), it never reads the group store from disk.
+    var relativeNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            relativeNowMs = System.currentTimeMillis()
+            while (true) {
+                val waitMs = 60_000L - (System.currentTimeMillis() % 60_000L) + 50L
+                delay(waitMs)
+                relativeNowMs = System.currentTimeMillis()
+            }
+        }
     }
 
     Column(
@@ -144,6 +162,7 @@ fun AgentGroupsHomePane(
                         group = group,
                         names = state.roster.associate { it.id to it.name },
                         preview = state.previews[group.id],
+                        relativeNowMs = relativeNowMs,
                         onClick = { onOpen(group.id) },
                     )
                 }
@@ -205,6 +224,7 @@ private fun HomeGroupRow(
     group: AgentGroup,
     names: Map<String, String>,
     preview: GroupMessage?,
+    relativeNowMs: Long,
     onClick: () -> Unit,
 ) {
     val statusColor = when (group.status) {
@@ -237,7 +257,7 @@ private fun HomeGroupRow(
                     )
                     if (preview != null) {
                         Text(
-                            relativeTime(preview.createdAt),
+                            relativeTime(preview.createdAt, relativeNowMs),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

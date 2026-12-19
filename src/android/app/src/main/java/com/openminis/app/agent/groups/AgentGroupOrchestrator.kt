@@ -104,6 +104,7 @@ class AgentGroupOrchestrator(
         onEvent: (GroupTurnEvent) -> Unit,
     ): GroupTurnResult? {
         var group = store.group(groupId) ?: return null
+        val initial = group
         val text = userText.trim()
         require(text.isNotEmpty()) { "消息不能为空。" }
         val day = dayKey()
@@ -145,7 +146,12 @@ class AgentGroupOrchestrator(
                 stopReason = "本轮已停止。"
                 break
             }
-            group = store.group(groupId) ?: break
+            group = store.group(groupId) ?: return null
+            if (group.status != GroupStatus.ACTIVE || group.members != initial.members ||
+                group.routing != initial.routing || group.leadId != initial.leadId) {
+                stopReason = "群组状态、成员或路由已变更，请重新发起本轮。"
+                break
+            }
             val budgetReason = AgentGroupEngine.budgetStopReason(group, day, month)
             if (budgetReason != null) {
                 stopReason = budgetReason
@@ -153,6 +159,10 @@ class AgentGroupOrchestrator(
             }
             val speakerName = roster[speakerId]?.trim()?.takeIf { it.isNotEmpty() } ?: speakerId
             val member = group.members.firstOrNull { it.agentId == speakerId }
+            if (member == null || roster[speakerId].isNullOrBlank()) {
+                stopReason = "待发言成员已不在群中，已停止本轮。"
+                break
+            }
             val prompts = AgentGroupEngine.speakerPrompts(
                 group = group,
                 roster = roster,
@@ -162,13 +172,21 @@ class AgentGroupOrchestrator(
             )
             onEvent(GroupTurnEvent.SpeakerStarted(state.round, speakerId, speakerName))
 
+            // A listener can change membership at SpeakerStarted, before dispatch.
+            val current = store.group(groupId) ?: return null
+            if (current.status != GroupStatus.ACTIVE || current.members != group.members ||
+                current.routing != group.routing || current.leadId != group.leadId ||
+                AgentGroupEngine.budgetStopReason(current, day, month) != null) {
+                stopReason = "发送前群组配置或预算变化，请重新发起本轮。"
+                break
+            }
             val reply = try {
                 withTimeout(callTimeoutMs) {
                     runner.run(
                         groupId,
                         speakerId,
                         speakerName,
-                        member?.modelGroupId,
+                        member.modelGroupId,
                         prompts.system,
                         prompts.user,
                     ) { delta ->
@@ -194,11 +212,11 @@ class AgentGroupOrchestrator(
             }
 
             calls++
-            group = store.group(groupId) ?: group
             val cost = reply.costUsd.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
             val tokens = reply.tokens.coerceAtLeast(0)
-            group = AgentGroupEngine.chargeUsage(group, cost, tokens, day, month)
-            store.save(group)
+            group = store.updateExisting(groupId) { latest ->
+                AgentGroupEngine.chargeUsage(latest, cost, tokens, day, month)
+            } ?: return null
 
             val replyText = reply.text.trim().take(AgentGroupLimits.MESSAGE_MAX)
             if (replyText.isEmpty()) {

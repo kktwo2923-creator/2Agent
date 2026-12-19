@@ -242,6 +242,94 @@ class AgentGroupFileStoreTest {
         }
     }
 
+    private fun previewMessage(text: String) = GroupMessage(round = 1, role = GroupMessage.ROLE_USER, text = text)
+
+    private fun checkPreview(raw: String, expected: GroupMessage, migrated: Boolean = false) {
+        val dir = tempDir()
+        try {
+            val file = File(dir, "messages-preview.json")
+            file.writeText(raw)
+            val store = AgentGroupFileStore(dir)
+            assertEquals(expected, store.lastMessage("preview"))
+            if (migrated) {
+                assertTrue(file.readText().startsWith("{"))
+                assertEquals(expected, AgentGroupFileStore(dir).lastMessage("preview"))
+            } else {
+                assertEquals(raw, file.readText())
+            }
+            assertEquals(expected, store.messages("preview").lastOrNull())
+            assertEquals(expected, store.lastMessage("preview"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun previewRecognizesLargeArrayAfterLeadingWhitespaceAndMigratesIt() {
+        val legacy = List(5) { previewMessage("旧".repeat(10_000) + it) }
+        val raw = " \t\r\n".repeat(80) + AgentGroupCodec.encodeMessages(legacy)
+        assertTrue(raw.toByteArray().size > 2 * 64 * 1024)
+        checkPreview(raw, legacy.last(), migrated = true)
+    }
+
+    @Test fun previewFindsPriorRecordWhenLongTruncatedWriteStraddlesWindow() {
+        val prior = previewMessage("前".repeat(AgentGroupLimits.MESSAGE_MAX))
+        val partial = AgentGroupCodec.encodeMessageLine(previewMessage("后".repeat(AgentGroupLimits.MESSAGE_MAX)))
+        val raw = AgentGroupCodec.encodeMessageLine(prior) + "\n" + partial.dropLast(9)
+        assertTrue(raw.toByteArray().size > 64 * 1024)
+        checkPreview(raw, prior)
+    }
+
+    @Test fun previewReadsMaximumEscapedTextEvenWithoutFinalNewline() {
+        val newest = previewMessage("a" + "\u0001".repeat(AgentGroupLimits.MESSAGE_MAX - 2) + "z")
+        val line = AgentGroupCodec.encodeMessageLine(newest)
+        assertTrue(line.toByteArray().size > 64 * 1024)
+        checkPreview(line + "\n", newest)
+        checkPreview(AgentGroupCodec.encodeMessageLine(previewMessage("首条")) + "\r\n" + line, newest)
+    }
+
+    @Test fun previewDecodesOnlyAfterJoiningSplitUtf8AndSkipsBrokenCrLfTail() {
+        val newest = previewMessage("最新🌏消息")
+        val line = AgentGroupCodec.encodeMessageLine(newest)
+        // Force the last block to begin inside the four-byte emoji.
+        val suffix = line.substring(line.indexOf("🌏")) + "\r\n\r\n{\"text\":\""
+        val padding = "x".repeat(64 * 1024 + 2 - suffix.toByteArray().size)
+        checkPreview(line.substringBefore("🌏") + suffix + padding, newest)
+    }
+
+    @Test fun previewSkipsMalformedUtf8EvenWhenJsonWouldDecodeWithReplacement() {
+        val dir = tempDir()
+        try {
+            val good = previewMessage("完整")
+            val bad = AgentGroupCodec.encodeMessageLine(previewMessage("#")).toByteArray()
+            bad[bad.indexOf('#'.code.toByte())] = 0xff.toByte()
+            val file = File(dir, "messages-preview.json")
+            file.writeText(AgentGroupCodec.encodeMessageLine(good) + "\r\n")
+            file.appendBytes(bad)
+            assertEquals(good, AgentGroupFileStore(dir).lastMessage("preview"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun previewNeverTreatsWindowEdgeAsLineStartOrCachesNdjson() {
+        val dir = tempDir()
+        try {
+            val good = previewMessage("有效记录")
+            val fake = AgentGroupCodec.encodeMessageLine(previewMessage("不是独立行"))
+            val file = File(dir, "messages-preview.json")
+            // An oversized corrupt line ends with a JSON object exactly at the window edge.
+            file.writeText(AgentGroupCodec.encodeMessageLine(good) + "\n" + "x".repeat(300_000) +
+                fake + " ".repeat(64 * 1024 - fake.toByteArray().size))
+            val store = AgentGroupFileStore(dir)
+            assertEquals(good, store.lastMessage("preview"))
+            val next = previewMessage("新记录")
+            file.appendText("\n" + AgentGroupCodec.encodeMessageLine(next))
+            assertEquals(next, store.lastMessage("preview"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun ignoresCorruptForeignAndUnsafeFiles() {
         val dir = tempDir()
         try {

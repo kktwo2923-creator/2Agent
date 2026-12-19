@@ -1,24 +1,22 @@
 package com.openminis.app.agent.groups
 
 import android.content.Context
-import com.openminis.app.agent.jobs.ModelTierResolver
-import com.openminis.app.agent.jobs.SubAgentModelChoice
 import com.openminis.app.data.model.LLMMessage
 import com.openminis.app.data.model.LLMStreamChunk
 import com.openminis.app.data.model.LLMUsage
-import com.openminis.app.data.model.ModelEntry
 import com.openminis.app.data.model.ThinkingLevel
 import com.openminis.app.data.repository.ProviderRepository
 import com.openminis.app.logging.AppLogger
 import com.openminis.app.provider.ProviderFactory
 import java.util.UUID
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Calls a real provider for one group member.
  *
- * The sub-agent definition supplies the model (pinned group or the user's default
- * primary group, falling back to the first usable model entry) and the member's
- * user-written instructions. A deterministic per-(group, member) session id keeps
+ * A room pin, sub-agent pin or primary group restricts the call to that group.
+ * Only fully unbound members may use the first usable text entry. A deterministic per-(group, member) session id keeps
  * provider-side session headers and prompt caching stable across rounds.
  *
  * Group members run text-only (no tools) in this first complete version: they
@@ -40,11 +38,11 @@ class ProviderGroupMemberRunner(
     ): GroupMemberReply {
         val def = repo.subAgent(speakerId)
             ?: error("子代理「$memberName」不存在或已被删除。")
-        // A per-group member override outranks the sub agent's own pinned group.
-        val entry = resolveEntry(modelGroupId ?: def.modelGroupId)
-            ?: error("没有可用模型：请先在设置中配置 Provider 与模型。")
-        val instance = repo.instance(entry.providerInstanceId)
-            ?: error("模型所属 Provider 实例已不存在。")
+        val agentPin = def.modelGroupId
+        val entry = GroupTextRoute.resolve(repo, modelGroupId, agentPin)
+            ?: error("成员「$memberName」没有可用的文本模型，请检查群内模型、子代理及默认组设置。未切换到其他模型组。")
+        val instance = repo.instance(entry.providerInstanceId)?.takeIf { it.isEnabled }?.copy()
+            ?: error("模型所属 Provider 已停用或不存在。")
         val apiKey = repo.requestCredential(instance)
             ?: error("Provider「${instance.label}」缺少可用凭证。")
 
@@ -76,6 +74,20 @@ class ProviderGroupMemberRunner(
             .coerceAtLeast(MIN_TOKENS)
         val text = StringBuilder()
         var usage: LLMUsage? = null
+        // Credential renewal can suspend. Never deliver the prepared transcript to
+        // a removed seat, a changed provider, or a different model after that wait.
+        currentCoroutineContext().ensureActive()
+        val latest = AgentGroupRepositoryProvider.get(context).group(groupId)
+        val seat = latest?.members?.firstOrNull { it.agentId == speakerId }
+        check(latest?.status == GroupStatus.ACTIVE && seat != null && seat.modelGroupId == modelGroupId) {
+            "群成员或模型设置已变化，请重新发起。"
+        }
+        val current = repo.subAgent(speakerId)
+        check(current != null && current.modelGroupId == agentPin &&
+            GroupTextRoute.resolve(repo, modelGroupId, agentPin) == entry &&
+            repo.instance(entry.providerInstanceId) == instance) {
+            "子代理、模型或服务商配置已变化，本轮已停止。"
+        }
         provider.streamMessage(
             messages = listOf(LLMMessage(role = LLMMessage.Role.USER, content = prompt)),
             systemPrompt = fullSystemPrompt,
@@ -114,28 +126,6 @@ class ProviderGroupMemberRunner(
             tokens = totalTokens,
             modelLabel = label,
         )
-    }
-
-    private fun resolveEntry(pinnedGroupId: String?): ModelEntry? {
-        val entries = repo.config.value.modelEntries
-        val resolution = runCatching {
-            ModelTierResolver.resolveForSubAgent(
-                pinnedGroupId = pinnedGroupId,
-                choice = SubAgentModelChoice.DEFAULT_MODEL,
-                repo = repo,
-                parentBindingJson = null,
-                parentModelId = null,
-                parentActiveEntryId = null,
-            )
-        }.getOrNull()
-        if (resolution != null) {
-            resolution.resolvedEntryId?.let { id -> entries.firstOrNull { it.id == id } }?.let { return it }
-            entries.firstOrNull { it.model.id == resolution.seedModelId }?.let { return it }
-        }
-        return repo.allVisibleEntries().firstOrNull { entry ->
-            val instance = repo.instance(entry.providerInstanceId)
-            instance != null && instance.isEnabled && repo.hasAnyCredential(instance)
-        }
     }
 
     companion object {

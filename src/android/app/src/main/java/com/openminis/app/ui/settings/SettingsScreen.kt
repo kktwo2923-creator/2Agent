@@ -359,6 +359,15 @@ fun SettingsScreen(
                     onClick = onProxiesClick,
                     selected = selectedRow == "Proxies",
                 )
+                SettingsItem(
+                    icon = Icons.Outlined.Dns,
+                    iconColor = Color(0xFF007AFF),
+                    title = stringResource(R.string.network_container_dns),
+                    subtitle = null,
+                    onClick = onContainerDnsClick,
+                    selected = selectedRow == "ContainerDns",
+                    showDivider = false,
+                )
             }
 
             // -- Permissions --

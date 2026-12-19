@@ -196,6 +196,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -809,6 +810,9 @@ fun SessionListScreen(
     // Home tabs: conversations (default) and Agent Groups. Kept here so the
     // tab survives list recomposition while a room is pushed on the outer host.
     var homeTab by rememberSaveable { mutableStateOf(0) }
+    var searchFocusRequestToken by remember { mutableIntStateOf(0) }
+    val homeFocusManager = LocalFocusManager.current
+    val homeKeyboardController = LocalSoftwareKeyboardController.current
     // Selection mode belongs to the conversation list; never leave a selection
     // toolbar hidden behind the group tab.
     LaunchedEffect(isSelecting) { if (isSelecting) homeTab = 0 }
@@ -828,6 +832,18 @@ fun SessionListScreen(
         }
     }
 
+    // Switching to 群组 removes the session search from composition. Clear the
+    // owner explicitly as well: AnimatedVisibility can otherwise leave the
+    // hidden field as the IME focus target during the exit animation.
+    fun exitSessionSearch() {
+        if (!viewModel.isSearchActive.value) return
+        viewModel.searchQuery.value = ""
+        viewModel.isSearchActive.value = false
+        viewModel.searchKeyboardOnReturn = null
+        homeFocusManager.clearFocus(force = true)
+        homeKeyboardController?.hide()
+    }
+
     // [T-android-new-chat-shortcut] Ctrl/⌘+F, raised at the split scaffold's
     // root so it fires from either pane. Opening the search is all that is
     // needed — the field takes focus on its own when it enters composition
@@ -838,8 +854,13 @@ fun SessionListScreen(
     // this screen recomposed into view after any earlier shortcut press.
     val searchRequests = com.openminis.app.ui.navigation.SessionSearchRequest.requests
     LaunchedEffect(Unit) {
-        searchRequests.drop(1).collect {
+        searchRequests.drop(1).collect { request ->
+            // Ctrl/⌘+F is the conversation search shortcut. If the user is on
+            // 群组, return to 对话 first; the token also re-focuses an already
+            // visible field instead of merely setting the same Boolean again.
+            if (homeTab != 0) homeTab = 0
             viewModel.isSearchActive.value = true
+            searchFocusRequestToken = request
         }
     }
     // Wrapped navigation callbacks: run the search-collapse check first, then
@@ -1340,7 +1361,10 @@ fun SessionListScreen(
                                                 if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                                                 else Color.Transparent,
                                             )
-                                            .clickable { homeTab = index }
+                                            .clickable {
+                                                if (index == 1 && homeTab != 1) exitSessionSearch()
+                                                homeTab = index
+                                            }
                                             .padding(horizontal = 12.dp, vertical = 4.dp),
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -1499,8 +1523,9 @@ fun SessionListScreen(
             // onboarding flashes on top of existing user history. Mirrors
             // iOS `didInitialLoad` on ContentView. The transition is usually
             // sub-200ms, so no spinner.
-            val listBackdrop = rememberChatBackdrop()
-            if (isInitialLoadComplete) Column(modifier = Modifier.fillMaxSize()) {
+            if (homeTab == 0) {
+                val listBackdrop = rememberChatBackdrop()
+                if (isInitialLoadComplete) Column(modifier = Modifier.fillMaxSize()) {
                 // [T-search-folder-expand] A folder whose name matched is a result
                 // even with no member: the list shows it rather than "no results".
                 if (sessions.isEmpty() && !(searchResultsActive && folderBlocks.isNotEmpty())) {
@@ -2107,8 +2132,7 @@ fun SessionListScreen(
                     modelGroups = providerConfig.modelGroups,
                     onSearchToggle = {
                         if (isSearchActive) {
-                            viewModel.searchQuery.value = ""
-                            viewModel.isSearchActive.value = false
+                            exitSessionSearch()
                         } else {
                             viewModel.isSearchActive.value = true
                         }
@@ -2116,21 +2140,20 @@ fun SessionListScreen(
                     // [PAR-261117-01] A long press on the search button picks
                     // the mode and opens the search that way.
                     searchMode = viewModel.searchMode.collectAsState().value,
+                    focusRequestToken = searchFocusRequestToken,
                     onSearchModePicked = { mode ->
                         viewModel.setSearchMode(mode)
                         viewModel.isSearchActive.value = true
                     },
                     onSearchQueryChange = { viewModel.searchQuery.value = it },
-                    onSearchDismiss = {
-                        viewModel.searchQuery.value = ""
-                        viewModel.isSearchActive.value = false
-                    },
+                    onSearchDismiss = { exitSessionSearch() },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
-            // The group tab is drawn over the conversation list and its FABs, so
-            // groups are visible on the home screen instead of only in Settings.
-            if (homeTab == 1) {
+            } else {
+                // Conversation and 群组 are mutually exclusive. Keeping the
+                // session list out of the composition prevents an empty group
+                // state from exposing the list rows or either FAB underneath.
                 com.openminis.app.ui.groups.AgentGroupsHomePane(
                     onOpen = onOpenAgentGroup,
                     onManage = onAgentGroupsClick,
@@ -2381,6 +2404,8 @@ private fun DualFabRow(
     backdrop: ChatBackdrop? = null,
     /** [PAR-261117-01] The mode in use (the field's placeholder) and a pick from the long-press menu. */
     searchMode: SessionSearchMode = SessionSearchMode.FULL_TEXT,
+    /** Incremented by Ctrl/⌘+F so an already-open field is focused again. */
+    focusRequestToken: Int = 0,
     onSearchModePicked: (SessionSearchMode) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -2395,9 +2420,10 @@ private fun DualFabRow(
     // combinations under edge-to-edge layouts).
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
-    LaunchedEffect(isSearchActive) {
+    LaunchedEffect(isSearchActive, focusRequestToken) {
+        if (!isSearchActive) return@LaunchedEffect
         val keyboardOnReturn = takeSearchKeyboardOnReturn()
-        if (isSearchActive && keyboardOnReturn != false) {
+        if (keyboardOnReturn != false) {
             // AnimatedVisibility runs a 200ms enter animation; the TextField
             // isn't attached to the composition tree until the first frame of
             // that animation lands. Yield once so requestFocus() targets a
