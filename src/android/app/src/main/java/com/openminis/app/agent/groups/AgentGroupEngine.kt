@@ -362,47 +362,61 @@ object AgentGroupEngine {
         }
     }
 
+    private fun transcriptLine(message: GroupMessage, roster: Map<String, String>): String {
+        val name = message.speakerName.ifBlank {
+            message.speakerId?.let { displayName(it, roster) } ?: if (message.role == GroupMessage.ROLE_USER) "用户" else "助手"
+        }
+        return "$name: ${message.text.trim()}\n"
+    }
+
     /**
      * Renders the recent transcript within [maxChars].
      *
      * The window is dropped in fixed blocks of [TRANSCRIPT_TRIM_BLOCK] messages
      * (rounded up from the minimal fitting start) instead of sliding by one
-     * message on every append. Consecutive speakers therefore get an identical
-     * transcript prefix for many messages, which is what lets provider prefix
-     * caching reuse the shared conversation instead of re-reading it each call.
+     * message on every append, so consecutive speakers get an identical prefix
+     * and the provider can reuse its prompt cache.
+     *
+     * Only the tail window is formatted: a 2,000-message transcript would
+     * otherwise trim and concatenate every message for every speaker turn. A
+     * cheap role count fixes the block boundary, then messages are walked
+     * backwards only until the character budget is filled.
      */
     private fun transcriptTail(
         messages: List<GroupMessage>,
         roster: Map<String, String>,
         maxChars: Int,
     ): String {
-        val lines = ArrayList<String>(messages.size)
+        var totalLines = 0
         for (message in messages) {
-            if (message.role == GroupMessage.ROLE_SYSTEM) continue
-            val name = message.speakerName.ifBlank {
-                message.speakerId?.let { displayName(it, roster) } ?: if (message.role == GroupMessage.ROLE_USER) "用户" else "助手"
-            }
-            lines.add("$name: ${message.text.trim()}\n")
+            if (message.role != GroupMessage.ROLE_SYSTEM) totalLines++
         }
-        if (lines.isEmpty()) return "（暂无历史）"
+        if (totalLines == 0) return "（暂无历史）"
 
-        // Smallest suffix start that fits; always keep the newest line even if oversized.
+        // Reversed window: slot 0 is the newest line. Each visited message is
+        // formatted once; messages older than the budget stay untouched.
+        val window = ArrayList<String>(16)
         var used = 0
-        var index = lines.size - 1
-        while (index >= 0) {
-            val length = lines[index].length
-            if (used > 0 && used + length > maxChars) break
-            used += length
-            index--
+        var seq = totalLines - 1
+        var msgIndex = messages.size - 1
+        while (msgIndex >= 0 && seq >= 0) {
+            val message = messages[msgIndex--]
+            if (message.role == GroupMessage.ROLE_SYSTEM) continue
+            val line = transcriptLine(message, roster)
+            if (used > 0 && used + line.length > maxChars) break
+            used += line.length
+            window.add(line)
+            seq--
         }
-        val idealStart = (index + 1).coerceAtMost(lines.size - 1)
+        val idealStart = seq + 1
         val start = if (idealStart == 0) 0 else {
             val block = ((idealStart + TRANSCRIPT_TRIM_BLOCK - 1) / TRANSCRIPT_TRIM_BLOCK) * TRANSCRIPT_TRIM_BLOCK
-            if (block < lines.size) block else idealStart
+            if (block < totalLines) block else idealStart
         }
         val out = StringBuilder()
-        for (i in start until lines.size) {
-            val line = lines[i]
+        val includeCount = (totalLines - start).coerceAtMost(window.size)
+        for (i in includeCount - 1 downTo 0) {
+            val line = window[i]
             if (out.isNotEmpty() && out.length + line.length > maxChars) break
             if (out.isEmpty() && line.length > maxChars) out.append(line.take(maxChars)) else out.append(line)
         }
