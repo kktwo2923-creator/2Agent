@@ -455,8 +455,8 @@ private fun avatarColor(id: String): Color =
 private fun avatarInitials(name: String): String {
     val trimmed = name.trim()
     if (trimmed.isEmpty()) return "?"
-    val first = trimmed.first()
-    if (first.code >= 128) return first.toString()
+    val firstCodePoint = trimmed.codePointAt(0)
+    if (firstCodePoint >= 128) return String(Character.toChars(firstCodePoint))
     val words = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
     return if (words.size >= 2) "${words[0].first()}${words[1].first()}".uppercase()
     else trimmed.take(2).uppercase()
@@ -940,8 +940,9 @@ private fun GroupSettingsDialog(
                     Text("成员头像与模型", style = MaterialTheme.typography.labelMedium)
                     members.forEach { member ->
                         val label = candidates.firstOrNull { it.first == member.agentId }?.second ?: member.agentId
-                        val modelName = modelGroups.firstOrNull { it.first == member.modelGroupId }?.second
-                            ?: "跟随子代理"
+                        val modelName = member.modelGroupId?.let { id ->
+                            modelGroups.firstOrNull { it.first == id }?.second ?: "模型组已删除"
+                        } ?: "跟随子代理"
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             shape = RoundedCornerShape(10.dp),

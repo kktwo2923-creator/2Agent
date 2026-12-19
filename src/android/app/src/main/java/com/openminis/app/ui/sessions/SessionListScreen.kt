@@ -1323,20 +1323,30 @@ fun SessionListScreen(
                             )
                             // [FEAT-261021-07] Tailscale / proxy state; nothing when neither is set up.
                             NetworkStatusBadges(onOpen = onNetworkPageClick)
+                            // Compact tabs, not TextButtons: the TopAppBar has a fixed
+                            // 64dp height and a 48dp button row clipped the labels.
                             Row(
                                 modifier = Modifier.padding(top = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 listOf("对话", "群组").forEachIndexed { index, label ->
-                                    androidx.compose.material3.TextButton(onClick = { homeTab = index }) {
-                                        Text(
-                                            label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = if (homeTab == index) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (homeTab == index) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
+                                    val selected = homeTab == index
+                                    Text(
+                                        label,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                else Color.Transparent,
+                                            )
+                                            .clickable { homeTab = index }
+                                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
