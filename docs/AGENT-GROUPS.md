@@ -199,11 +199,21 @@
 4. **输入栏 `@` Chip 标注主持人**：与 dsh-grok-bot 的成员 chip（名字 + 主持标记）一致，方便识别主持人。
 5. **管理页卡片加头像簇**：`AgentGroupsScreen` 的卡片头部使用与主界面相同的 `GroupAvatarCluster`，两处视觉一致。
 
+## 持续复查批次（自动优化）
+
+围绕并发、长会话与小屏交互做了一轮系统复查，发现并修复：
+
+1. **回合令牌防迟到覆盖**：`stop()` 后立即再发送时，被取消的旧回合协程可能在 `CancellationException` 分支里迟到写入 `running = false` / `已经停止本轮`，把新回合或队列状态覆盖。现在每次循环生成 `turnToken`，`stop()` / `pause()` / 切换房间将其置空并立即更新状态；旧协程醒来后若令牌不匹配则直接退出，不再写状态。切换房间前 `cancelAndJoin()` 旧回合，避免旧房间消息串进新房间。
+2. **发送队列跨线程互斥**：`GroupMessageQueue` 在主线程 `send/clear` 与 IO 回合协程 `poll` 间共享，原 `ArrayDeque` 无锁是数据竞争；改为统一 `lock` 保护。
+3. **长对话提示词窗口只格式化尾部**：`AgentGroupEngine.transcriptTail` 原先把整段历史（上限 2,000 条）全部 `trim`、拼字符串再切片，每个发言人每轮都做一次；现在先 O(n) 统计非系统消息数确定块边界，再只回扫能装进 `maxChars` 的尾部窗口，旧消息完全不再被格式化。2,000 条历史、200 次构造基准：旧 93.0ms → 新 18.3ms（含完整 `speakerPrompts` 构建，约 5.1×）。新增 `TranscriptWindowEquivalenceTest` 用 120 组随机历史 × 4 档预算与旧算法做逐字节差分验证。
+4. **超大末行预览兜底测试**：补一条末行超过 64 KiB 尾窗（控制字符转义膨胀）的 `lastMessage` 冷启动测试，锁定远端 `readTail` 反向扫描的边界行为。
+5. （此前同批）主界面标签移出 TopAppBar、群聊单人消息头、状态胶囊文字对比度修正。
+
 ## 验证
 
 ```
 # 纯 Kotlin 核心（kotlinc 2.1.0 + JUnit 4.13.2 + org.json + coroutines-core 1.9.0）
-AgentGroupEngineTest + AgentGroupOrchestratorTest + AgentGroupFileStoreTest + AgentGroupQueueTest: 54 tests, OK
+AgentGroupEngineTest + AgentGroupOrchestratorTest + AgentGroupFileStoreTest + AgentGroupQueueTest + TranscriptWindowEquivalenceTest: 58 tests, OK
 # GroupRouteSafetyTest 依赖 app.data.model，本次独立 kotlinc 跑不了，需在 Android 构建环境验证
 
 # 仓库既有测试
