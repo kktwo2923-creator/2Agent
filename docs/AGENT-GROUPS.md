@@ -175,11 +175,25 @@
 - **时间戳**：成员消息头与用户气泡下方显示 `HH:mm`；流式气泡标注「正在发言…」。
 - 头像簇、提及高亮、独立模型、任务看板、设置与离开确认等既有能力保持不变。
 
+## 参考 Mira / Orca 的协作细节
+
+从 Mira（多人 + Agent 同频道、消息写明发送人、下一条排队等当前轮结束）与 Orca（谁在等我 / 需要人拍板的提示）中吸收了两点可落地的改动：
+
+1. **运行中发送进入队列**：此前一轮进行中再发消息会被静默忽略。现在：
+   - `GroupMessageQueue`（纯 Kotlin，FIFO，上限 `QUEUE_MAX = 5`）保存待发送文本；空白消息忽略，超长裁剪到 `MESSAGE_MAX`。
+   - 运行中发送即入队，输入栏上方显示「待发送 N 条：预览」可一键清空；输入框仍可继续编辑，成员 `@` 快捷条保持可用，发送按钮变为停止 + 加入队列两个。
+   - 当前轮正常结束且群组仍为 ACTIVE 时，自动取出队首作为下一轮用户消息继续执行；中间不打断、不丢消息。
+   - 一轮因预算/空回复/异常等 `stoppedReason` 停止时不静默续发：队列保留，用户下次手动发送时继续消化。
+   - `stop()` / `pause()` / 切换房间会清空队列，避免意外继续消耗；ViewModel 状态暴露 `queued: List<String>`。
+2. **待你恢复提示**：群组暂停时在群目标条下方显示强调色横幅「群组已暂停 · 待你恢复后继续」并带「恢复」按钮（对应 Orca/Mira 的“需要你拍板”入口），主界面群组行的状态文字在暂停时显示「待你恢复」。
+
+未做（依赖服务端或平台能力）：多人账号与消息发送人账号体系、跨设备/托管空间、按人分配权限与审批门。
+
 ## 验证
 
 ```
 # 纯 Kotlin 核心（kotlinc 2.1.0 + JUnit 4.13.2 + org.json + coroutines-core 1.9.0）
-AgentGroupEngineTest + AgentGroupOrchestratorTest + AgentGroupFileStoreTest: 44 tests, OK
+AgentGroupEngineTest + AgentGroupOrchestratorTest + AgentGroupFileStoreTest + AgentGroupQueueTest: 48 tests, OK
 
 # 仓库既有测试
 node tools/bridge.test.mjs                                -> 6 pass / 0 fail
@@ -187,7 +201,7 @@ python3 tools/runtime.test.py                             -> 15 tests OK
 python3 src/shared/usage/check_vectors.py ...             -> 44 / 44
 ```
 
-覆盖：@ 解析、四种路由、交接上限、主持人收口、USD/token 预算窗口与止损、任务看板增删改、提示词拆分/稳定前缀/块锚定窗口与历史截断、成员头像/模型覆盖编解码与校验、模型覆盖传递到 runner、导出/搜索、模板、规则校验与 token 估算、编解码兼容、追加式 NDJSON 日志/旧数组迁移/截断尾行恢复/水位压缩/缓存失效/损坏文件容错、尾部读取 lastMessage（冷启动/超大日志/截断尾行/旧数组回落）、编排流式事件/用量/预算/异常/超时/空回复/暂停/并发拒绝/取消。
+覆盖：@ 解析、四种路由、交接上限、主持人收口、USD/token 预算窗口与止损、任务看板增删改、提示词拆分/稳定前缀/块锚定窗口与历史截断、成员头像/模型覆盖编解码与校验、模型覆盖传递到 runner、导出/搜索、模板、规则校验与 token 估算、编解码兼容、追加式 NDJSON 日志/旧数组迁移/截断尾行恢复/水位压缩/缓存失效/损坏文件容错、尾部读取 lastMessage（冷启动/超大日志/截断尾行/旧数组回落）、发送队列 FIFO/上限/空白拒绝/超长裁剪、编排流式事件/用量/预算/异常/超时/空回复/暂停/并发拒绝/取消。
 
 **本机未执行**：Android SDK 缺失，未运行 Gradle 编译与 `:app:testDebugUnitTest`（含 `SettingsSplitTest`、Robolectric 测试与新界面编译）；需在 Android 构建环境执行一次完整构建与群聊实机验证。
 
