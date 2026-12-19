@@ -21,6 +21,9 @@ object AgentGroupLimits {
     const val MAX_HANDOFFS = 6
     const val DEFAULT_HANDOFFS = 2
     const val MESSAGE_MAX = 12_000
+
+    /** Follow-up messages a person can queue while the current round is still running. */
+    const val QUEUE_MAX = 5
     const val PROMPT_TRANSCRIPT_CHARS = 12_000
 }
 
