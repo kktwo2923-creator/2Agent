@@ -1,0 +1,299 @@
+package com.openminis.app.ui.groups
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.openminis.app.MinisApp
+import com.openminis.app.agent.groups.AgentGroup
+import com.openminis.app.agent.groups.AgentGroupEngine
+import com.openminis.app.agent.groups.AgentGroupLimits
+import com.openminis.app.agent.groups.AgentGroupOrchestrator
+import com.openminis.app.agent.groups.AgentGroupRepositoryProvider
+import com.openminis.app.agent.groups.AgentGroupRules
+import com.openminis.app.agent.groups.GroupBudget
+import com.openminis.app.agent.groups.GroupMember
+import com.openminis.app.agent.groups.GroupMessage
+import com.openminis.app.agent.groups.GroupRoutingMode
+import com.openminis.app.agent.groups.GroupStatus
+import com.openminis.app.agent.groups.GroupTask
+import com.openminis.app.agent.groups.GroupTaskStatus
+import com.openminis.app.agent.groups.GroupTurnEvent
+import com.openminis.app.agent.groups.ProviderGroupMemberRunner
+import com.openminis.app.data.model.SubAgentDefinition
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class AgentGroupChatUiState(
+    val groupId: String = "",
+    val group: AgentGroup? = null,
+    val messages: List<GroupMessage> = emptyList(),
+    val roster: List<SubAgentDefinition> = emptyList(),
+    val rosterNames: Map<String, String> = emptyMap(),
+    val loading: Boolean = true,
+    val running: Boolean = false,
+    val streamingSpeakerId: String? = null,
+    val streamingSpeakerName: String = "",
+    val streamingText: String = "",
+    val notice: String? = null,
+)
+
+/** One group room: load/persist transcript, run turns through the orchestrator, edit settings/tasks. */
+class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
+    private val store = AgentGroupRepositoryProvider.get(app)
+    private val repo = (app as MinisApp).providerRepository
+    private val _state = MutableStateFlow(AgentGroupChatUiState())
+    val state: StateFlow<AgentGroupChatUiState> = _state.asStateFlow()
+
+    private val orchestrator by lazy {
+        AgentGroupOrchestrator(
+            store = store,
+            runner = ProviderGroupMemberRunner(getApplication<Application>(), repo),
+        )
+    }
+
+    private var turnJob: Job? = null
+
+    fun open(groupId: String) {
+        if (groupId.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val roster = runCatching { repo.subAgents }.getOrDefault(emptyList())
+            val names = roster.associate { it.id to it.name }
+            val group = runCatching { store.group(groupId) }.getOrNull()
+            val messages = runCatching { store.messages(groupId) }.getOrDefault(emptyList())
+            _state.value = AgentGroupChatUiState(
+                groupId = groupId,
+                group = group,
+                messages = messages,
+                roster = roster,
+                rosterNames = names,
+                loading = false,
+            )
+        }
+    }
+
+    fun send(rawText: String) {
+        val snapshot = _state.value
+        val groupId = snapshot.groupId
+        val group = snapshot.group ?: return
+        if (snapshot.running) return
+        val text = rawText.trim()
+        if (text.isEmpty()) return
+        if (group.status != GroupStatus.ACTIVE) {
+            _state.update {
+                it.copy(notice = "群组当前为${group.status.label}，请先恢复为进行中。")
+            }
+            return
+        }
+        val rosterNames = snapshot.rosterNames.ifEmpty {
+            snapshot.roster.associate { it.id to it.name }
+        }
+        _state.update {
+            it.copy(
+                running = true,
+                streamingSpeakerId = null,
+                streamingSpeakerName = "",
+                streamingText = "",
+                notice = null,
+            )
+        }
+        turnJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val result = orchestrator.sendUserMessage(groupId, text, rosterNames) { event ->
+                    when (event) {
+                        is GroupTurnEvent.MessageAdded -> _state.update { s ->
+                            if (s.messages.any { it.id == event.message.id }) s
+                            else s.copy(messages = s.messages + event.message)
+                        }
+                        is GroupTurnEvent.SpeakerStarted -> _state.update { s ->
+                            s.copy(
+                                streamingSpeakerId = event.speakerId,
+                                streamingSpeakerName = event.speakerName,
+                                streamingText = "",
+                            )
+                        }
+                        is GroupTurnEvent.SpeakerDelta -> _state.update { s ->
+                            if (s.streamingSpeakerId == event.speakerId) {
+                                s.copy(streamingText = s.streamingText + event.delta)
+                            } else s
+                        }
+                    }
+                }
+                if (result == null) {
+                    _state.update {
+                        it.copy(
+                            running = false, streamingSpeakerId = null, streamingSpeakerName = "", streamingText = "",
+                            notice = "群组不存在或已被删除。",
+                        )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            group = result.group,
+                            messages = result.messages,
+                            running = false,
+                            streamingSpeakerId = null,
+                            streamingSpeakerName = "",
+                            streamingText = "",
+                            notice = result.stoppedReason,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                val group = runCatching { store.group(groupId) }.getOrNull()
+                val messages = runCatching { store.messages(groupId) }.getOrDefault(_state.value.messages)
+                _state.update {
+                    it.copy(
+                        group = group ?: it.group,
+                        messages = messages,
+                        running = false,
+                        streamingSpeakerId = null,
+                        streamingSpeakerName = "",
+                        streamingText = "",
+                        notice = "已停止本轮。",
+                    )
+                }
+            } catch (e: Throwable) {
+                _state.update {
+                    it.copy(
+                        running = false,
+                        streamingSpeakerId = null,
+                        streamingSpeakerName = "",
+                        streamingText = "",
+                        notice = e.message?.take(300) ?: "发送失败。",
+                    )
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        turnJob?.cancel()
+        turnJob = null
+    }
+
+    fun dismissNotice() {
+        _state.update { it.copy(notice = null) }
+    }
+
+    fun updateGroup(
+        name: String,
+        goal: String,
+        memo: String,
+        routing: GroupRoutingMode,
+        leadId: String?,
+        members: List<GroupMember>,
+        handoffLimit: Int,
+        budget: GroupBudget,
+        onDone: (String?) -> Unit = {},
+    ) {
+        val groupId = _state.value.groupId
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = runCatching { store.group(groupId) }.getOrNull()
+            val outcome = runCatching {
+                requireNotNull(current) { "群组不存在。" }
+                val edited = AgentGroupRules.editSettings(
+                    group = current,
+                    name = name,
+                    goal = goal,
+                    memo = memo,
+                    routing = routing,
+                    leadId = leadId,
+                    members = members,
+                    handoffLimit = handoffLimit,
+                    budget = budget,
+                )
+                store.save(edited)
+                edited
+            }
+            val error = outcome.exceptionOrNull()?.message
+            val edited = outcome.getOrNull()
+            if (edited != null) {
+                _state.update { it.copy(group = edited, notice = null) }
+            } else {
+                _state.update { it.copy(notice = error ?: "保存失败。") }
+            }
+            withContext(Dispatchers.Main) { onDone(error) }
+        }
+    }
+
+    fun setStatus(status: GroupStatus) {
+        val groupId = _state.value.groupId
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = runCatching { store.group(groupId) }.getOrNull() ?: return@launch
+            val updated = AgentGroupRules.setStatus(current, status)
+            runCatching { store.save(updated) }
+            _state.update { it.copy(group = updated, notice = null) }
+        }
+    }
+
+    fun addTask(title: String) {
+        val groupId = _state.value.groupId
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = runCatching { store.group(groupId) }.getOrNull() ?: return@launch
+            val outcome = runCatching {
+                val updated = AgentGroupEngine.putTask(current, GroupTask(title = clean))
+                store.save(updated)
+                updated
+            }
+            outcome.getOrNull()?.let { updated -> _state.update { it.copy(group = updated) } }
+            outcome.exceptionOrNull()?.message?.let { msg -> _state.update { it.copy(notice = msg) } }
+        }
+    }
+
+    fun cycleTask(taskId: String) {
+        val groupId = _state.value.groupId
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = runCatching { store.group(groupId) }.getOrNull() ?: return@launch
+            val task = current.tasks.firstOrNull { it.id == taskId } ?: return@launch
+            val next = when (task.status) {
+                GroupTaskStatus.TODO -> GroupTaskStatus.DOING
+                GroupTaskStatus.DOING -> GroupTaskStatus.DONE
+                GroupTaskStatus.DONE -> GroupTaskStatus.TODO
+            }
+            val outcome = runCatching {
+                val updated = AgentGroupEngine.moveTask(current, taskId, next)
+                store.save(updated)
+                updated
+            }
+            outcome.getOrNull()?.let { updated -> _state.update { it.copy(group = updated) } }
+        }
+    }
+
+    fun removeTask(taskId: String) {
+        val groupId = _state.value.groupId
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = runCatching { store.group(groupId) }.getOrNull() ?: return@launch
+            val outcome = runCatching {
+                val updated = AgentGroupEngine.removeTask(current, taskId)
+                store.save(updated)
+                updated
+            }
+            outcome.getOrNull()?.let { updated -> _state.update { it.copy(group = updated) } }
+        }
+    }
+
+    /** Markdown export of the room as currently loaded, or null when no group is open. */
+    fun exportMarkdown(): String? {
+        val s = _state.value
+        val group = s.group ?: return null
+        return AgentGroupEngine.exportMarkdown(group, s.rosterNames, s.messages)
+    }
+
+    override fun onCleared() {
+        turnJob?.cancel()
+        super.onCleared()
+    }
+
+    companion object {
+        const val MAX_MESSAGE_INPUT = AgentGroupLimits.MESSAGE_MAX
+    }
+}

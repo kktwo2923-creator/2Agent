@@ -1,0 +1,844 @@
+package com.openminis.app.ui.groups
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.openminis.app.agent.groups.AgentGroup
+import com.openminis.app.agent.groups.AgentGroupEngine
+import com.openminis.app.agent.groups.AgentGroupLimits
+import com.openminis.app.agent.groups.GroupBudget
+import com.openminis.app.agent.groups.GroupMember
+import com.openminis.app.agent.groups.GroupMessage
+import com.openminis.app.agent.groups.GroupRoutingMode
+import com.openminis.app.agent.groups.GroupStatus
+import com.openminis.app.agent.groups.GroupTaskStatus
+import com.openminis.app.data.model.SubAgentDefinition
+import com.openminis.app.ui.components.glassTopBarColors
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AgentGroupChatScreen(
+    groupId: String,
+    onBack: () -> Unit,
+) {
+    val vm: AgentGroupChatViewModel = viewModel()
+    val state by vm.state.collectAsState()
+    var showSettings by remember { mutableStateOf(false) }
+    var showTasks by remember { mutableStateOf(false) }
+
+    LaunchedEffect(groupId) { vm.open(groupId) }
+
+    val group = state.group
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            group?.name ?: "Agent 群组",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (group != null) {
+                            Text(
+                                "${group.routing.label} · ${group.status.label} · ${group.members.size} 人",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = {
+                        vm.stop()
+                        onBack()
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    if (group != null) {
+                        if (group.status == GroupStatus.ACTIVE) {
+                            IconButton(onClick = { vm.setStatus(GroupStatus.PAUSED) }) {
+                                Icon(Icons.Filled.Pause, contentDescription = "暂停群组")
+                            }
+                        } else {
+                            IconButton(onClick = { vm.setStatus(GroupStatus.ACTIVE) }) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = "恢复群组")
+                            }
+                        }
+                        IconButton(onClick = { showTasks = true }) {
+                            Icon(Icons.Outlined.CheckCircle, contentDescription = "任务看板")
+                        }
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Outlined.Settings, contentDescription = "群组设置")
+                        }
+                    }
+                },
+                colors = glassTopBarColors(),
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding(),
+        ) {
+            if (group != null) {
+                GroupSummaryBar(
+                    group = group,
+                    names = state.rosterNames,
+                    onClick = { showSettings = true },
+                )
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    state.loading -> Text(
+                        "加载中…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                    group == null -> Text(
+                        "群组不存在或已被删除。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                    else -> {
+                        val streaming = state.streamingSpeakerId != null
+                        val itemCount = state.messages.size + if (streaming) 1 else 0
+                        val listState = rememberLazyListState()
+                        LaunchedEffect(itemCount, state.streamingText.length) {
+                            if (itemCount > 0) {
+                                runCatching { listState.scrollToItem(itemCount - 1) }
+                            }
+                        }
+                        if (itemCount == 0) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(28.dp).align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Flag,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(36.dp),
+                                )
+                                Text("开始群聊", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "发送消息即可开始一轮协作；用 @成员名 指定发言人，或以 @everyone 让全员参与（受交接次数上限约束）。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(state.messages, key = { it.id }) { message ->
+                                    GroupMessageBubble(message, group, state.rosterNames)
+                                }
+                                if (streaming) {
+                                    item(key = "streaming") {
+                                        StreamingBubble(
+                                            speakerId = state.streamingSpeakerId,
+                                            speakerName = state.streamingSpeakerName,
+                                            text = state.streamingText,
+                                            group = group,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            state.notice?.let { notice ->
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = vm::dismissNotice, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "关闭提示",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            if (group != null) {
+                GroupComposer(
+                    running = state.running,
+                    enabled = group.status == GroupStatus.ACTIVE,
+                    onSend = vm::send,
+                    onStop = vm::stop,
+                )
+            }
+        }
+    }
+
+    if (showSettings && group != null) {
+        GroupSettingsDialog(
+            group = group,
+            roster = state.roster,
+            onDismiss = { showSettings = false },
+            onSave = { name, goal, memo, routing, leadId, members, handoff, budget ->
+                vm.updateGroup(
+                    name = name,
+                    goal = goal,
+                    memo = memo,
+                    routing = routing,
+                    leadId = leadId,
+                    members = members,
+                    handoffLimit = handoff,
+                    budget = budget,
+                ) { error ->
+                    if (error == null) showSettings = false
+                }
+            },
+        )
+    }
+
+    if (showTasks && group != null) {
+        GroupTaskBoardDialog(
+            group = group,
+            names = state.rosterNames,
+            onDismiss = { showTasks = false },
+            onAdd = vm::addTask,
+            onCycle = vm::cycleTask,
+            onRemove = vm::removeTask,
+        )
+    }
+}
+
+@Composable
+private fun GroupSummaryBar(
+    group: AgentGroup,
+    names: Map<String, String>,
+    onClick: () -> Unit,
+) {
+    val done = group.tasks.count { it.status == GroupTaskStatus.DONE }
+    val lead = groupLeadName(group, names)
+    val memberText = group.members.joinToString("、") { member ->
+        names[member.agentId] ?: member.agentId
+    }
+    val budget = group.budget.sanitized()
+    val usageText = buildString {
+        append("任务 $done/${group.tasks.size} · ${formatGroupTokens(group.spentTotalTokens)}")
+        when {
+            budget.totalTokens != null -> append("/${formatGroupTokens(budget.totalTokens)}")
+            budget.dailyTokens != null -> append("（今日 ${formatGroupTokens(group.spentTodayTokens)}/${formatGroupTokens(budget.dailyTokens)}）")
+        }
+        append(" tokens")
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Outlined.Flag,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.size(8.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    group.goal.ifBlank { "未设置群目标（点击设置）" },
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    usageText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    (if (lead != null) "主持：$lead · " else "") + "成员：$memberText",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupMessageBubble(
+    message: GroupMessage,
+    group: AgentGroup,
+    names: Map<String, String>,
+) {
+    when (message.role) {
+        GroupMessage.ROLE_USER -> {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
+                ) {
+                    Text(
+                        message.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.widthIn(max = 320.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+        GroupMessage.ROLE_AGENT -> {
+            val name = message.speakerName.ifBlank {
+                message.speakerId?.let { names[it] ?: it } ?: "成员"
+            }
+            val role = group.members.firstOrNull { it.agentId == message.speakerId }?.role.orEmpty()
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (message.modelLabel.isNotBlank()) {
+                        Text(
+                            " · ${message.modelLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                if (role.isNotBlank()) {
+                    Text(
+                        role,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp),
+                ) {
+                    Text(
+                        message.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+                if (message.tokens > 0 || message.costUsd > 0.0) {
+                    Text(
+                        buildString {
+                            if (message.tokens > 0) append("${message.tokens} tokens")
+                            if (message.costUsd > 0.0) {
+                                if (isNotEmpty()) append(" · ")
+                                append(String.format(java.util.Locale.US, "\$%.4f", message.costUsd))
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+            }
+        }
+        else -> {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(
+                        message.text,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamingBubble(
+    speakerId: String?,
+    speakerName: String,
+    text: String,
+    group: AgentGroup,
+) {
+    val role = group.members.firstOrNull { it.agentId == speakerId }?.role.orEmpty()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(
+            speakerName.ifBlank { "成员" },
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (role.isNotBlank()) {
+            Text(
+                role,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp),
+        ) {
+            Text(
+                if (text.isEmpty()) "正在思考…" else "$text▍",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun GroupComposer(
+    running: Boolean,
+    enabled: Boolean,
+    onSend: (String) -> Unit,
+    onStop: () -> Unit,
+) {
+    var draft by rememberSaveable { mutableStateOf("") }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { if (it.length <= AgentGroupChatViewModel.MAX_MESSAGE_INPUT) draft = it },
+                modifier = Modifier.weight(1f),
+                enabled = enabled,
+                placeholder = {
+                    Text(
+                        if (enabled) "发送消息，@成员名 指定交接…" else "群组已暂停，恢复后可发送",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                maxLines = 4,
+            )
+            IconButton(
+                onClick = {
+                    if (running) {
+                        onStop()
+                    } else if (enabled && draft.isNotBlank()) {
+                        onSend(draft)
+                        draft = ""
+                    }
+                },
+                enabled = running || (enabled && draft.isNotBlank()),
+                modifier = Modifier.size(48.dp),
+            ) {
+                if (running) {
+                    Icon(Icons.Filled.Stop, contentDescription = "停止本轮", tint = MaterialTheme.colorScheme.error)
+                } else {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "发送",
+                        tint = if (enabled && draft.isNotBlank()) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun parseTokenLimit(text: String): Pair<Long?, Boolean> {
+    val clean = text.trim().replace(",", "")
+    if (clean.isEmpty()) return null to true
+    val value = clean.toLongOrNull() ?: return null to false
+    return value.takeIf { it > 0L } to (value > 0L)
+}
+
+@Composable
+private fun GroupSettingsDialog(
+    group: AgentGroup,
+    roster: List<SubAgentDefinition>,
+    onDismiss: () -> Unit,
+    onSave: (
+        name: String,
+        goal: String,
+        memo: String,
+        routing: GroupRoutingMode,
+        leadId: String?,
+        members: List<GroupMember>,
+        handoffLimit: Int,
+        budget: GroupBudget,
+    ) -> Unit,
+) {
+    var name by remember(group.id) { mutableStateOf(group.name) }
+    var goal by remember(group.id) { mutableStateOf(group.goal) }
+    var memo by remember(group.id) { mutableStateOf(group.memo) }
+    var routing by remember(group.id) { mutableStateOf(group.routing) }
+    var handoff by remember(group.id) { mutableStateOf(group.handoffLimit) }
+    var budgetTotal by remember(group.id) { mutableStateOf(group.budget.totalTokens?.toString().orEmpty()) }
+    var budgetDaily by remember(group.id) { mutableStateOf(group.budget.dailyTokens?.toString().orEmpty()) }
+    var budgetMonthly by remember(group.id) { mutableStateOf(group.budget.monthlyTokens?.toString().orEmpty()) }
+    var members by remember(group.id) { mutableStateOf(group.members) }
+    var leadId by remember(group.id) { mutableStateOf(group.leadId ?: group.members.firstOrNull()?.agentId) }
+    var errorText by remember(group.id) { mutableStateOf<String?>(null) }
+
+    val candidates = remember(group.id, roster) {
+        val online = roster.map { it.id to it.name }
+        val missing = group.members
+            .filter { member -> roster.none { it.id == member.agentId } }
+            .map { member -> member.agentId to "已删除(${member.agentId.take(8)})" }
+        online + missing
+    }
+
+    LaunchedEffect(members.map { it.agentId }) {
+        if (leadId == null || members.none { it.agentId == leadId }) {
+            leadId = members.firstOrNull()?.agentId
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("群组设置") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(AgentGroupLimits.NAME_MAX) },
+                    label = { Text("群组名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = goal,
+                    onValueChange = { goal = it.take(AgentGroupLimits.GOAL_MAX) },
+                    label = { Text("群目标") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = memo,
+                    onValueChange = { memo = it.take(AgentGroupLimits.MEMO_MAX) },
+                    label = { Text("群备忘录（长期设定）") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Text("路由模式", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    GroupRoutingMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = routing == mode,
+                            onClick = { routing = mode },
+                            label = { Text(mode.label) },
+                        )
+                    }
+                }
+
+                Text("最多 @ 交接次数：$handoff", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = handoff.toFloat(),
+                    onValueChange = { handoff = it.roundToInt().coerceIn(0, AgentGroupLimits.MAX_HANDOFFS) },
+                    valueRange = 0f..AgentGroupLimits.MAX_HANDOFFS.toFloat(),
+                    steps = AgentGroupLimits.MAX_HANDOFFS - 1,
+                )
+
+                Text("Token 预算（留空 = 不限制）", style = MaterialTheme.typography.labelMedium)
+                OutlinedTextField(
+                    value = budgetTotal,
+                    onValueChange = { budgetTotal = it.filter { ch -> ch.isDigit() }.take(12) },
+                    label = { Text("总 token 上限") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = budgetDaily,
+                    onValueChange = { budgetDaily = it.filter { ch -> ch.isDigit() }.take(12) },
+                    label = { Text("每日 token 上限") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = budgetMonthly,
+                    onValueChange = { budgetMonthly = it.filter { ch -> ch.isDigit() }.take(12) },
+                    label = { Text("每月 token 上限") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Text("成员（${members.size}/${AgentGroupLimits.MAX_MEMBERS}）", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    candidates.forEach { (agentId, label) ->
+                        val selected = members.any { it.agentId == agentId }
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                errorText = null
+                                if (selected) {
+                                    if (members.size <= AgentGroupLimits.MIN_MEMBERS) {
+                                        errorText = "至少保留 ${AgentGroupLimits.MIN_MEMBERS} 名成员。"
+                                    } else {
+                                        members = members.filterNot { it.agentId == agentId }
+                                    }
+                                } else {
+                                    if (members.size >= AgentGroupLimits.MAX_MEMBERS) {
+                                        errorText = "最多 ${AgentGroupLimits.MAX_MEMBERS} 名成员。"
+                                    } else {
+                                        members = members + GroupMember(agentId)
+                                    }
+                                }
+                            },
+                            label = { Text(label.take(18)) },
+                        )
+                    }
+                }
+                if (members.isNotEmpty()) {
+                    Text("主持人", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        members.forEach { member ->
+                            val label = candidates.firstOrNull { it.first == member.agentId }?.second ?: member.agentId
+                            FilterChip(
+                                selected = leadId == member.agentId,
+                                onClick = { leadId = member.agentId },
+                                label = { Text(label.take(18)) },
+                            )
+                        }
+                    }
+                }
+                errorText?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val (total, totalOk) = parseTokenLimit(budgetTotal)
+                val (daily, dailyOk) = parseTokenLimit(budgetDaily)
+                val (monthly, monthlyOk) = parseTokenLimit(budgetMonthly)
+                if (!totalOk || !dailyOk || !monthlyOk) {
+                    errorText = "Token 上限须为正整数或留空。"
+                } else {
+                    errorText = null
+                    onSave(
+                        name,
+                        goal,
+                        memo,
+                        routing,
+                        leadId,
+                        members,
+                        handoff,
+                        GroupBudget(totalTokens = total, dailyTokens = daily, monthlyTokens = monthly),
+                    )
+                }
+            }) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+@Composable
+private fun GroupTaskBoardDialog(
+    group: AgentGroup,
+    names: Map<String, String>,
+    onDismiss: () -> Unit,
+    onAdd: (String) -> Unit,
+    onCycle: (String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    var draft by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("任务看板") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it.take(AgentGroupLimits.TASK_TITLE_MAX) },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("新任务标题") },
+                        singleLine = true,
+                    )
+                    TextButton(
+                        enabled = draft.trim().isNotEmpty(),
+                        onClick = {
+                            onAdd(draft)
+                            draft = ""
+                        },
+                    ) { Text("添加") }
+                }
+                if (group.tasks.isEmpty()) {
+                    Text(
+                        "暂无任务。任务看板会随每轮提示注入给所有成员，点击任务可切换 待办 → 进行中 → 已完成。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    group.tasks.forEach { task ->
+                        val color = when (task.status) {
+                            GroupTaskStatus.TODO -> MaterialTheme.colorScheme.onSurfaceVariant
+                            GroupTaskStatus.DOING -> MaterialTheme.colorScheme.primary
+                            GroupTaskStatus.DONE -> MaterialTheme.colorScheme.tertiary
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().clickable { onCycle(task.id) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(task.title, style = MaterialTheme.typography.bodyMedium)
+                                    val owner = task.ownerId?.let { names[it] ?: it }
+                                    Text(
+                                        task.status.label + if (owner != null) " · @$owner" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = color,
+                                    )
+                                }
+                                IconButton(onClick = { onRemove(task.id) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "删除任务",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+    )
+}
