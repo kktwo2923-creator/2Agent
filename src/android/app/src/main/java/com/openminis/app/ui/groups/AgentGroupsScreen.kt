@@ -230,6 +230,8 @@ private fun GroupCard(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                GroupAvatarCluster(group.members, names, 32.dp, max = 3)
+                Spacer(Modifier.size(10.dp))
                 Text(
                     group.name,
                     style = MaterialTheme.typography.titleMedium,

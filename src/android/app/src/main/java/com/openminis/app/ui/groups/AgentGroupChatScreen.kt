@@ -117,25 +117,27 @@ fun AgentGroupChatScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
+                    // Single-line title + one state pill (Grok-Bot style header): a
+                    // two-line title in the 64dp bar was clipped on narrow screens
+                    // once three action icons squeezed it.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
                             group?.name ?: "Agent 群组",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         if (group != null) {
-                            Text(
-                                if (state.running && state.streamingSpeakerName.isNotBlank()) {
-                                    "${state.streamingSpeakerName} 发言中… · ${group.routing.label}"
-                                } else {
-                                    "${group.routing.label} · ${group.status.label} · ${group.members.size} 人"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Spacer(Modifier.size(8.dp))
+                            RoomStatePill(
+                                group = group,
+                                running = state.running,
+                                speakerName = state.streamingSpeakerName,
                             )
                         }
                     }
@@ -354,6 +356,7 @@ fun AgentGroupChatScreen(
                     onDraftChange = { draft = it },
                     members = group.members,
                     names = state.rosterNames,
+                    leadName = groupLeadName(group, state.rosterNames),
                     queued = state.queued,
                     onClearQueue = vm::clearQueue,
                     onSend = {
@@ -420,6 +423,31 @@ fun AgentGroupChatScreen(
 }
 
 @Composable
+private fun RoomStatePill(group: AgentGroup, running: Boolean, speakerName: String) {
+    val (text, color) = when {
+        running && speakerName.isNotBlank() -> "${speakerName.take(8)} 发言中" to MaterialTheme.colorScheme.primary
+        running -> "进行中" to MaterialTheme.colorScheme.primary
+        group.status == GroupStatus.PAUSED -> group.status.label to MaterialTheme.colorScheme.tertiary
+        else -> group.status.label to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        color = color.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(50),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier.size(6.dp).clip(CircleShape).background(color),
+            )
+            Spacer(Modifier.size(4.dp))
+            Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
+        }
+    }
+}
+
+@Composable
 private fun GroupSummaryBar(
     group: AgentGroup,
     names: Map<String, String>,
@@ -428,7 +456,8 @@ private fun GroupSummaryBar(
     val done = group.tasks.count { it.status == GroupTaskStatus.DONE }
     val budget = group.budget.sanitized()
     val usageText = buildString {
-        append("任务 $done/${group.tasks.size} · ${formatGroupTokens(group.spentTotalTokens)}")
+        append("${group.routing.label} · ${group.members.size} 人 · 任务 $done/${group.tasks.size} · ")
+        append(formatGroupTokens(group.spentTotalTokens))
         when {
             budget.totalTokens != null -> append("/${formatGroupTokens(budget.totalTokens)}")
             budget.dailyTokens != null ->
@@ -637,6 +666,12 @@ private fun GroupMessageBubble(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     if (!grouped) {
+                        // One meta line like the reference chat UI: name, then the
+                        // quiet role/model tag, then the clock pinned to the end.
+                        val tag = listOfNotNull(
+                            role.takeIf { it.isNotBlank() },
+                            message.modelLabel.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 name,
@@ -645,25 +680,26 @@ private fun GroupMessageBubble(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
+                            if (tag.isNotEmpty()) {
+                                Spacer(Modifier.size(6.dp))
+                                Text(
+                                    tag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
                             Text(
                                 messageClock(message.createdAt),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(start = 6.dp),
-                            )
-                        }
-                        val subtitle = listOfNotNull(
-                            role.takeIf { it.isNotBlank() },
-                            message.modelLabel.takeIf { it.isNotBlank() },
-                        ).joinToString(" · ")
-                        if (subtitle.isNotEmpty()) {
-                            Text(
-                                subtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -743,21 +779,26 @@ private fun StreamingBubble(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (role.isNotBlank()) {
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        role,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
                 Text(
                     "正在发言…",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 6.dp),
-                )
-            }
-            if (role.isNotBlank()) {
-                Text(
-                    role,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Surface(
@@ -782,6 +823,7 @@ private fun GroupComposer(
     onDraftChange: (String) -> Unit,
     members: List<GroupMember>,
     names: Map<String, String>,
+    leadName: String?,
     queued: List<String>,
     onClearQueue: () -> Unit,
     onSend: (String) -> Unit,
@@ -830,6 +872,13 @@ private fun GroupComposer(
                                     GroupAvatar(member, name, 18.dp)
                                     Spacer(Modifier.size(4.dp))
                                     Text("@$name", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (name == leadName) {
+                                        Text(
+                                            " 主持",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             },
                         )
