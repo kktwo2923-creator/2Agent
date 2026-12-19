@@ -326,6 +326,114 @@ class AgentGroupEngineTest {
         assertEquals(messages, AgentGroupCodec.decodeMessages(AgentGroupCodec.encodeMessages(messages)))
     }
 
+    @Test fun tokenBudgetTracksUsageAndResetsWindows() {
+        var g = group(budget = GroupBudget(totalTokens = 1_000, dailyTokens = 400, monthlyTokens = 800))
+        g = AgentGroupEngine.chargeUsage(g, 0.0, 250, "2026-12-19", "2026-12")
+        assertEquals(250L, g.spentTotalTokens)
+        assertEquals(250L, g.spentTodayTokens)
+        assertNull(AgentGroupEngine.budgetStopReason(g, "2026-12-19", "2026-12"))
+
+        g = AgentGroupEngine.chargeUsage(g, 0.0, 200, "2026-12-19", "2026-12")
+        assertTrue(AgentGroupEngine.budgetStopReason(g, "2026-12-19", "2026-12")!!.contains("每日 token"))
+
+        // New day resets only the daily token window.
+        g = AgentGroupEngine.chargeUsage(g, 0.0, 100, "2026-12-20", "2026-12")
+        assertEquals(100L, g.spentTodayTokens)
+        assertEquals(550L, g.spentMonthTokens)
+        assertNull(AgentGroupEngine.budgetStopReason(g, "2026-12-20", "2026-12"))
+
+        // New month resets daily + monthly tokens, not total tokens.
+        g = AgentGroupEngine.chargeUsage(g, 0.0, 300, "2027-01-01", "2027-01")
+        assertEquals(300L, g.spentMonthTokens)
+        assertEquals(850L, g.spentTotalTokens)
+        assertNull(AgentGroupEngine.budgetStopReason(g, "2027-01-01", "2027-01"))
+
+        g = AgentGroupEngine.chargeUsage(g, 0.0, 200, "2027-01-01", "2027-01")
+        assertTrue(AgentGroupEngine.budgetStopReason(g, "2027-01-01", "2027-01")!!.contains("总 token"))
+
+        // Negative token counts cannot refund quota.
+        val refund = AgentGroupEngine.chargeUsage(g, 0.0, -100, "2027-01-01", "2027-01")
+        assertEquals(g.spentTotalTokens, refund.spentTotalTokens)
+    }
+
+    @Test fun tokenBudgetRoundTripsThroughCodecAndOldPayloadsStillLoad() {
+        val g = group(budget = GroupBudget(totalUsd = 2.0, totalTokens = 5_000, dailyTokens = 1_000))
+            .copy(spentTotalTokens = 123, spentTodayTokens = 45, spentMonthTokens = 67)
+        val encoded = AgentGroupCodec.encodeGroup(g)
+        assertEquals(g, AgentGroupCodec.decodeGroup(encoded))
+
+        // A payload written before token fields existed decodes with zero usage and no token limits.
+        val legacy = JSONObject(encoded).apply {
+            remove("spentTotalTokens"); remove("spentTodayTokens"); remove("spentMonthTokens")
+            put("budget", JSONObject().put("totalUsd", 2.0))
+        }
+        val decoded = AgentGroupCodec.decodeGroup(legacy.toString())!!
+        assertEquals(0L, decoded.spentTotalTokens)
+        assertNull(decoded.budget.totalTokens)
+        assertEquals(2.0, decoded.budget.totalUsd!!, 0.0)
+
+        val message = GroupMessage(
+            role = GroupMessage.ROLE_AGENT, speakerId = "a", speakerName = "架构师",
+            text = "完成", tokens = 321, modelLabel = "fake-model",
+        )
+        val roundTrip = AgentGroupCodec.decodeMessages(AgentGroupCodec.encodeMessages(listOf(message)))!!.single()
+        assertEquals(321, roundTrip.tokens)
+        assertEquals("fake-model", roundTrip.modelLabel)
+    }
+
+    @Test fun rulesValidateGroupFieldsAndNormalize() {
+        val created = AgentGroupRules.create(
+            name = "  研发群  ",
+            goal = "  完成功能  ",
+            members = listOf(GroupMember(" a ", " 开发 "), GroupMember("b")),
+            budget = GroupBudget(totalUsd = Double.NaN, dailyTokens = 0, monthlyTokens = 100),
+        )
+        assertEquals("研发群", created.name)
+        assertEquals("完成功能", created.goal)
+        assertEquals(listOf("a", "b"), created.members.map { it.agentId })
+        assertNull(created.budget.totalUsd)
+        assertNull(created.budget.dailyTokens)
+        assertEquals(100L, created.budget.monthlyTokens)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentGroupRules.create(name = "x", members = listOf(GroupMember("a")))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentGroupRules.create(name = "x", members = listOf(GroupMember("a"), GroupMember("a")))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentGroupRules.create(
+                name = "x", members = listOf(GroupMember("a"), GroupMember("b")), leadId = "c",
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentGroupRules.create(name = "   ", members = listOf(GroupMember("a"), GroupMember("b")))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentGroupRules.create(
+                name = "x", members = listOf(GroupMember("a"), GroupMember("b")),
+                handoffLimit = AgentGroupLimits.MAX_HANDOFFS + 1,
+            )
+        }
+
+        val edited = AgentGroupRules.editSettings(
+            group = created,
+            name = "新名字",
+            goal = "新目标",
+            memo = "备忘",
+            routing = GroupRoutingMode.PANEL,
+            leadId = "b",
+            members = created.members,
+            handoffLimit = 4,
+            budget = GroupBudget(totalTokens = 2_000),
+        )
+        assertEquals("新名字", edited.name)
+        assertEquals(GroupRoutingMode.PANEL, edited.routing)
+        assertEquals("b", edited.leadId)
+        assertEquals(2_000L, edited.budget.totalTokens)
+        assertEquals(GroupStatus.PAUSED, AgentGroupRules.setStatus(edited, GroupStatus.PAUSED).status)
+    }
+
     @Test fun codecRejectsCorruptGroupsWithoutPartialLoad() {
         val good = JSONObject(AgentGroupCodec.encodeGroup(group()))
         for (bad in listOf(
