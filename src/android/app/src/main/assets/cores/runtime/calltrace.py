@@ -70,6 +70,7 @@ class Trace:
         self.dir = Path(directory)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.blobs, self.requests = self.dir / "blobs.jsonl", self.dir / "requests.jsonl"
+        self._blobs_out = self._requests_out = None      # line-buffered append handles, opened lazily
         self.seen: set[str] = set()
         self.n, self.last = 0, []                       # the last request's number and item hashes
         if self.blobs.exists():
@@ -85,8 +86,9 @@ class Trace:
         text = _json(value)
         h = _sha(text)
         if h not in self.seen:
-            with open(self.blobs, "a", encoding="utf-8") as f:
-                f.write(f'{{"h":"{h}","v":{text}}}\n')
+            if self._blobs_out is None:
+                self._blobs_out = open(self.blobs, "a", encoding="utf-8", buffering=1)
+            self._blobs_out.write(f'{{"h":"{h}","v":{text}}}\n')
             self.seen.add(h)
         return h
 
@@ -125,8 +127,22 @@ class Trace:
                      "after": after})
 
     def _write(self, rec: dict[str, Any]) -> None:
-        with open(self.requests, "a", encoding="utf-8") as f:
-            f.write(_json(rec) + "\n")
+        if self._requests_out is None:
+            self._requests_out = open(self.requests, "a", encoding="utf-8", buffering=1)
+        self._requests_out.write(_json(rec) + "\n")
+
+    def close(self) -> None:
+        for name in ("_blobs_out", "_requests_out"):
+            handle = getattr(self, name)
+            setattr(self, name, None)
+            if handle is not None:
+                handle.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001  -- interpreter shutdown or an already broken file
+            pass
 
 
 # ---- reading ---------------------------------------------------------------------------------------------------- #

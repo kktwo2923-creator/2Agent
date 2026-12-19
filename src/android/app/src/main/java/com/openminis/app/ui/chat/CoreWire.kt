@@ -31,12 +31,20 @@ internal class CoreWire(private val process: Process, private val label: String,
             try {
                 process.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
                     val s = StringBuilder()
+                    val buf = CharArray(8192)
                     while (true) {
-                        val c=r.read(); if(c<0) break
-                        if(c==10) {
-                            val event=JSONObject(s.toString()); s.setLength(0)
-                            runBlocking { events.send(event) }
-                        } else { check(s.length < 16384); s.append(c.toChar()) }
+                        val n = r.read(buf)
+                        if (n < 0) break
+                        for (i in 0 until n) {
+                            val c = buf[i]
+                            if (c == '\n') {
+                                val event = JSONObject(s.toString()); s.setLength(0)
+                                runBlocking { events.send(event) }
+                            } else {
+                                check(s.length < 16384)
+                                s.append(c)
+                            }
+                        }
                     }
                 }
             } catch (_: Exception) { /* Never surface child output or provider data. */ }

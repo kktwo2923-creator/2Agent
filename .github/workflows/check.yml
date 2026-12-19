@@ -6,6 +6,7 @@ on:
     paths:
       - 'src/android/app/src/main/assets/cores/**'
       - 'tools/bridge.test.mjs'
+      - 'tools/runtime.test.py'
       - '.github/workflows/check.yml'
 
 permissions:
@@ -31,3 +32,4 @@ jobs:
           node --check tools/prepare.cjs
           node --check tools/pi/build.mjs
           node tools/bridge.test.mjs
+          python3 tools/runtime.test.py

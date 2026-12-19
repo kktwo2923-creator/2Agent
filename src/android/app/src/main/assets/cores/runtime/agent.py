@@ -27,6 +27,7 @@ import getpass
 import hashlib
 import http.client
 import json
+import math
 import os
 import random
 import re
@@ -373,6 +374,21 @@ UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|N
                       r"not the same number of function calls and responses", re.I)
 
 
+def timeout_seconds(raw: Any) -> int | None:
+    """A finite timeout in whole seconds, or None. JSON accepts 1e999 (inf), NaN and booleans (an int subclass);
+    none of those is a valid timeout even though int(float(raw)) would accept some of them."""
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, str):
+        text = raw.strip()
+        return int(text) if text.isdigit() else None
+    if not isinstance(raw, (int, float)):
+        return None
+    if isinstance(raw, float) and not math.isfinite(raw):
+        return None
+    return int(raw)
+
+
 def invalid_arguments(name: str | None, args: Any) -> str | None:
     """Why a tool call cannot run as given, or None. Streamed tool inputs can arrive truncated or mistyped."""
     if not isinstance(args, dict):
@@ -381,7 +397,7 @@ def invalid_arguments(name: str | None, args: Any) -> str | None:
     if missing:
         return f"{name}: missing or invalid argument(s) {', '.join(missing)}; nothing was run. Received: {json.dumps(args)[:500]}"
     t = args.get("timeout_s") if name == "bash" else None
-    if t is not None and not (isinstance(t, (int, float)) or (isinstance(t, str) and t.strip().isdigit())):
+    if t is not None and timeout_seconds(t) is None:
         return "bash: timeout_s must be a number of seconds; nothing was run"
     return None
 
@@ -766,7 +782,11 @@ class Agent:
 
     @property
     def tools(self) -> list[dict[str, Any]]:
-        return tool_specs(self.user)
+        # Built once per session: every model call, context estimate and request fingerprint reads the same specs.
+        cached = getattr(self, "_tools_cache", None)
+        if cached is None:
+            cached = self._tools_cache = tool_specs(self.user)
+        return cached
 
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
@@ -1408,11 +1428,13 @@ class Agent:
 
     def compact_context(self, *, force: bool = False) -> bool:
         opts = _compaction.settings(self.cfg)
-        before = _compaction.context_tokens(self)
         # Off, compaction is still a last resort at the window's edge: a turn that overflows is lost anyway, and a
         # model that keeps its own context short never gets there. The person's start point is for opting in.
         limit = _compaction.threshold(self.cfg, opts if opts["enabled"] else {**opts, "threshold_tokens": None})
-        if not force and (limit is None or before <= limit):
+        if not force and limit is None:
+            return False
+        before = _compaction.context_tokens(self)
+        if not force and before <= limit:
             return False
         prepared = _compaction.prepare(self.items, opts["keep_recent_tokens"])
         if prepared is None:
@@ -1511,9 +1533,8 @@ class Agent:
         cmd = str(args.get("command") or "")
         raw_timeout = args.get("timeout_s") if args.get("timeout_s") is not None else (
             self.cfg.get("bash_timeout_s") or 120)
-        try:
-            timeout = int(float(raw_timeout))
-        except (TypeError, ValueError):
+        timeout = timeout_seconds(raw_timeout)
+        if timeout is None:
             return f"bash: timeout_s must be a number of seconds, got {json.dumps(raw_timeout)[:200]}; the command was not run"
         if timeout < 1 or timeout > 86400:
             return f"bash: timeout_s must be between 1 and 86400 seconds, got {timeout}; the command was not run"

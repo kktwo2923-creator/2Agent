@@ -752,8 +752,13 @@ class ChatViewModel(
 
         /** A managed recovery/HTTP failure that has no user-visible output yet may
          * be retried automatically, bounded by AUTO_RETRY_DELAYS_SEC. Auth,
-         * validation and rate-limit errors keep their dedicated paths. */
-        internal fun isAutoRetryableFailure(error: Throwable): Boolean {
+         * validation, rate-limit and TLS/certificate failures keep their
+         * dedicated paths; a security failure must never be auto-replayed. */
+        internal fun isAutoRetryableFailure(
+            error: Throwable,
+            recovery: RecoveryContext? = null,
+        ): Boolean {
+            if (recovery?.manualReason == RecoveryContext.SECURITY) return false
             if (error is com.openminis.app.data.model.LLMError.ProviderError) {
                 return error.httpStatus == null || error.httpStatus in 500..599
             }
@@ -14476,7 +14481,7 @@ class ChatViewModel(
                     val autoRetryProvider = managedInterruption && interactive && !isHelper && !managedGoal &&
                         recoveryOptions.retry && !goalContinuation &&
                         retryAttempt < AUTO_RETRY_DELAYS_SEC.size &&
-                        isAutoRetryableFailure(actual)
+                        isAutoRetryableFailure(actual, recovery)
                     if (autoRetryProvider) {
                         val retryNumber = retryAttempt + 1
                         val delaySec = autoRetryDelaySec(retryAttempt, actual)

@@ -1138,7 +1138,7 @@
   "coreFiles": [
     {
       "path": "src/android/app/src/main/assets/agent-runtime/runtime.txt",
-      "sha256": "5b965bd00e4f2a65f782e8df7e65550378895f834942a25596afaa80290bdcec"
+      "sha256": "026c4fad9c7fee7e24c09ac26856eecc1a24c258b8b5f558ac96b0c0a7997ca2"
     },
     {
       "path": "src/android/app/src/main/assets/cores/FREEHAND-LICENSE",
@@ -1162,7 +1162,7 @@
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/agent.py",
-      "sha256": "437383f96a662a5ebace726575ee01121fb9edd56d18955d3e36363a511d6b20"
+      "sha256": "9ba4cba97c584fbcc5c925cafb9f01b49f6f4057099d0c73a1b9e41c430a89ac"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/auth.py",
@@ -1170,11 +1170,11 @@
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/calltrace.py",
-      "sha256": "3c5a169fbcd62eae40617717a2c4673092ba7cf2116e92784066eac128b694f9"
+      "sha256": "c6e6b98f523e94344259419c9a10e1f77bbfa860029e7296c04b73141ba4bb3c"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/compaction.py",
-      "sha256": "0ad7fe3786ed42e9aea368d79c4ed0f330bfb518df3a8bb27e22bb02561f1188"
+      "sha256": "50c5ea00dbb0b037ab6291a87a49d9d6f8efd94f115ffad22f56727486ed1d9a"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/imagefiles.py",

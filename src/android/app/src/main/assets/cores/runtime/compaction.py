@@ -114,27 +114,58 @@ def text(content: Any) -> str:
 
 
 def estimate(value: Any) -> int:
-    def chars(v: Any) -> int:
+    """Token estimate: ASCII is ~4 chars per token, but non-ASCII (CJK, emoji) is closer to
+    one token per character; counting every character as 1/4 under-estimated Chinese
+    conversations by ~4x and postponed compaction until overflow. Internally both classes
+    are added in quarter-token units so pure-ASCII results are identical to the old estimate."""
+    def units(v: Any) -> int:
         if isinstance(v, str):
-            return len(v)
+            ascii_len = len(v.encode("ascii", "ignore"))
+            return ascii_len + (len(v) - ascii_len) * 4
         if isinstance(v, list):
-            return sum(chars(x) for x in v)
+            return sum(units(x) for x in v)
         if isinstance(v, dict):
             if v.get("type") in ("image", "input_image", "image_url"):
-                return 4800
-            return sum(chars(x) for k, x in v.items()
+                return 4800 * 4
+            return sum(units(x) for k, x in v.items()
                        if k not in ("id", "signature", "encrypted_content", "thought_signature"))
         return 0
-    return (chars(value) + 3) // 4
+    return (units(value) + 3) // 4
 
 
 def fingerprint(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def _request_fingerprint(agent: Any) -> str:
+    """Fingerprint of everything outside the transcript; memoized while prompt/tools/model stay the same objects."""
+    tools = agent.tools
+    prompt = agent.prompt
+    key = (agent.cfg.get("model"), agent.provider.name, id(prompt), len(prompt), id(tools), len(tools))
+    cached = getattr(agent, "_compaction_request_cache", None)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    value = fingerprint([agent.cfg.get("model"), agent.provider.name, prompt, tools])
+    agent._compaction_request_cache = (key, value)
+    return value
+
+
+def _fixed_estimate(agent: Any) -> int:
+    """Estimated prompt + tool schema tokens, memoized on the same identities as the request fingerprint."""
+    tools = agent.tools
+    prompt = agent.prompt
+    key = (id(prompt), len(prompt), id(tools), len(tools))
+    cached = getattr(agent, "_compaction_fixed_cache", None)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    value = estimate(prompt) + estimate(tools)
+    agent._compaction_fixed_cache = (key, value)
+    return value
+
+
 def usage_checkpoint(agent: Any) -> dict[str, Any]:
     return {"count": len(agent.items), "prefix": fingerprint(agent.items),
-            "request": fingerprint([agent.cfg.get("model"), agent.provider.name, agent.prompt, agent.tools])}
+            "request": _request_fingerprint(agent)}
 
 
 def context_tokens(agent: Any) -> int:
@@ -142,10 +173,9 @@ def context_tokens(agent: Any) -> int:
     count = baseline.get("count", 0)
     if (baseline.get("tokens", 0) > 0 and count <= len(agent.items)
             and baseline.get("prefix") == fingerprint(agent.items[:count])
-            and baseline.get("request") == fingerprint(
-                [agent.cfg.get("model"), agent.provider.name, agent.prompt, agent.tools])):
+            and baseline.get("request") == _request_fingerprint(agent)):
         return baseline["tokens"] + estimate(agent.items[count:])
-    return estimate(agent.prompt) + estimate(agent.tools) + estimate(agent.items)
+    return _fixed_estimate(agent) + estimate(agent.items)
 
 
 def calls_and_results(item: dict[str, Any]) -> tuple[list[str], list[str]]:
