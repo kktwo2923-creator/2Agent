@@ -309,6 +309,40 @@ class AgentGroupEngineTest {
         assertTrue(combined.contains("[共同对话（最近内容）]"))
     }
 
+    @Test fun transcriptWindowKeepsStablePrefixAcrossAppends() {
+        val g = group()
+        val many = (0 until 80).map { i ->
+            val user = i % 2 == 0
+            GroupMessage(
+                round = 1,
+                role = if (user) GroupMessage.ROLE_USER else GroupMessage.ROLE_AGENT,
+                speakerId = if (user) null else "a",
+                speakerName = if (user) "" else "架构师",
+                text = "消息$i " + "内容".repeat(60),
+            )
+        }
+        val first = AgentGroupEngine.speakerPrompts(
+            g, roster, "b", GroupTurnState(round = 1, pending = listOf("b")), many, maxTranscriptChars = 3000,
+        )
+        val next = many + GroupMessage(round = 1, role = GroupMessage.ROLE_AGENT, speakerId = "c", speakerName = "Reviewer", text = "新增消息")
+        val second = AgentGroupEngine.speakerPrompts(
+            g, roster, "b", GroupTurnState(round = 1, pending = listOf("b"), handoffs = 1), next, maxTranscriptChars = 3000,
+        )
+        var common = 0
+        val limit = minOf(first.user.length, second.user.length)
+        while (common < limit && first.user[common] == second.user[common]) common++
+        // The shared prefix covers the anchored transcript; only the tail counters/instructions differ.
+        assertTrue("common=$common of ${first.user.length}", common > first.user.length / 2)
+        assertTrue(first.user.contains("[本轮]"))
+        assertTrue(first.user.indexOf("[共同对话（最近内容）]") < first.user.indexOf("[本轮]"))
+        assertTrue(second.user.contains("新增消息"))
+        // Repeated calls with unchanged history are byte-identical (pure cache hit).
+        val again = AgentGroupEngine.speakerPrompts(
+            g, roster, "b", GroupTurnState(round = 1, pending = listOf("b")), many, maxTranscriptChars = 3000,
+        )
+        assertEquals(first, again)
+    }
+
     @Test fun exportAndSearchIncludeBoardAndSkipSystemNotes() {
         var g = group()
         val task = GroupTask(title = "补发布说明")

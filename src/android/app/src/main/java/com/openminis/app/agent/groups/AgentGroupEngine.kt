@@ -12,6 +12,9 @@ package com.openminis.app.agent.groups
  */
 object AgentGroupEngine {
 
+    /** Messages dropped per window advance; keeps the transcript prefix stable for prefix caching. */
+    internal const val TRANSCRIPT_TRIM_BLOCK = 8
+
     data class MentionMatch(
         val memberIds: List<String>,
         val unknown: List<String>,
@@ -359,24 +362,51 @@ object AgentGroupEngine {
         }
     }
 
+    /**
+     * Renders the recent transcript within [maxChars].
+     *
+     * The window is dropped in fixed blocks of [TRANSCRIPT_TRIM_BLOCK] messages
+     * (rounded up from the minimal fitting start) instead of sliding by one
+     * message on every append. Consecutive speakers therefore get an identical
+     * transcript prefix for many messages, which is what lets provider prefix
+     * caching reuse the shared conversation instead of re-reading it each call.
+     */
     private fun transcriptTail(
         messages: List<GroupMessage>,
         roster: Map<String, String>,
         maxChars: Int,
     ): String {
-        val parts = ArrayList<String>()
-        var used = 0
-        for (message in messages.asReversed()) {
+        val lines = ArrayList<String>(messages.size)
+        for (message in messages) {
             if (message.role == GroupMessage.ROLE_SYSTEM) continue
             val name = message.speakerName.ifBlank {
                 message.speakerId?.let { displayName(it, roster) } ?: if (message.role == GroupMessage.ROLE_USER) "用户" else "助手"
             }
-            val line = "$name: ${message.text.trim()}\n"
-            if (used + line.length > maxChars) break
-            parts.add(line)
-            used += line.length
+            lines.add("$name: ${message.text.trim()}\n")
         }
-        return parts.asReversed().joinToString("").trim().ifEmpty { "（暂无历史）" }
+        if (lines.isEmpty()) return "（暂无历史）"
+
+        // Smallest suffix start that fits; always keep the newest line even if oversized.
+        var used = 0
+        var index = lines.size - 1
+        while (index >= 0) {
+            val length = lines[index].length
+            if (used > 0 && used + length > maxChars) break
+            used += length
+            index--
+        }
+        val idealStart = (index + 1).coerceAtMost(lines.size - 1)
+        val start = if (idealStart == 0) 0 else {
+            val block = ((idealStart + TRANSCRIPT_TRIM_BLOCK - 1) / TRANSCRIPT_TRIM_BLOCK) * TRANSCRIPT_TRIM_BLOCK
+            if (block < lines.size) block else idealStart
+        }
+        val out = StringBuilder()
+        for (i in start until lines.size) {
+            val line = lines[i]
+            if (out.isNotEmpty() && out.length + line.length > maxChars) break
+            if (out.isEmpty() && line.length > maxChars) out.append(line.take(maxChars)) else out.append(line)
+        }
+        return out.toString().trim().ifEmpty { "（暂无历史）" }
     }
 
     /**
@@ -422,14 +452,18 @@ object AgentGroupEngine {
         }.trim()
 
         val user = buildString {
+            // Order matters for provider prefix caching: the task board and the
+            // shared conversation change slowly (and the transcript window is block-
+            // anchored), so they come first; round counters / remaining hand-offs /
+            // reply instructions change on every speaker and come last.
             appendLine("[任务看板]")
             appendLine(taskBoard(group, roster))
             appendLine()
-            appendLine("[本轮]")
-            appendLine("第 ${state.round} 轮 · 路由模式：${group.routing.label} · 剩余 @ 交接次数：$remaining")
-            appendLine()
             appendLine("[共同对话（最近内容）]")
             appendLine(tail)
+            appendLine()
+            appendLine("[本轮]")
+            appendLine("第 ${state.round} 轮 · 路由模式：${group.routing.label} · 剩余 @ 交接次数：$remaining")
             appendLine()
             appendLine("[回复要求]")
             appendLine("- 使用用户的语言，简洁、具体，直接推进目标；不要复述整段历史。")
