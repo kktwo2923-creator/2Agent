@@ -213,7 +213,7 @@
 
 ```
 # 纯 Kotlin 核心（kotlinc 2.1.0 + JUnit 4.13.2 + org.json + coroutines-core 1.9.0）
-AgentGroupEngineTest + AgentGroupOrchestratorTest + AgentGroupFileStoreTest + AgentGroupQueueTest + TranscriptWindowEquivalenceTest: 58 tests, OK
+AgentGroupEngineTest + AgentGroupOrchestratorTest + AgentGroupFileStoreTest + AgentGroupQueueTest + TranscriptWindowEquivalenceTest + AgentGroupRoutingInvariantTest: 59 tests, OK
 # GroupRouteSafetyTest 依赖 app.data.model，本次独立 kotlinc 跑不了，需在 Android 构建环境验证
 
 # 仓库既有测试
