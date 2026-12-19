@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -230,7 +231,7 @@ fun SettingsScreen(
                     selected = selectedRow == "Agents",
                 )
                 SettingsItem(
-                    icon = Icons.Outlined.Groups,
+                    icon = Icons.Outlined.Forum,
                     iconColor = Color(0xFFAF52DE),
                     title = "Agent 群组",
                     subtitle = "多个子代理在群聊中协作，共享目标、备忘录与任务看板",

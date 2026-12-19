@@ -23,6 +23,7 @@ import com.openminis.app.data.model.SubAgentDefinition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,6 +63,10 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun open(groupId: String) {
         if (groupId.isBlank()) return
+        // A configuration change re-runs LaunchedEffect on the retained ViewModel; do not
+        // wipe the live streaming state of a turn that is still in flight.
+        val current = _state.value
+        if (current.groupId == groupId && (current.running || turnJob?.isActive == true)) return
         viewModelScope.launch(Dispatchers.IO) {
             val roster = runCatching { repo.subAgents }.getOrDefault(emptyList())
             val names = roster.associate { it.id to it.name }
@@ -178,6 +183,34 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
         turnJob = null
     }
 
+    /**
+     * Pauses the group after the in-flight turn has actually stopped, so a late
+     * cancellation write cannot race the status save and restore ACTIVE.
+     */
+    fun pause() {
+        val groupId = _state.value.groupId
+        val job = turnJob
+        turnJob = null
+        viewModelScope.launch(Dispatchers.IO) {
+            job?.cancelAndJoin()
+            val current = runCatching { store.group(groupId) }.getOrNull() ?: return@launch
+            val updated = AgentGroupRules.setStatus(current, GroupStatus.PAUSED)
+            runCatching { store.save(updated) }
+            val messages = runCatching { store.messages(groupId) }.getOrDefault(_state.value.messages)
+            _state.update {
+                it.copy(
+                    group = updated,
+                    messages = messages,
+                    running = false,
+                    streamingSpeakerId = null,
+                    streamingSpeakerName = "",
+                    streamingText = "",
+                    notice = "群组已暂停。",
+                )
+            }
+        }
+    }
+
     fun dismissNotice() {
         _state.update { it.copy(notice = null) }
     }
@@ -216,8 +249,6 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
             val edited = outcome.getOrNull()
             if (edited != null) {
                 _state.update { it.copy(group = edited, notice = null) }
-            } else {
-                _state.update { it.copy(notice = error ?: "保存失败。") }
             }
             withContext(Dispatchers.Main) { onDone(error) }
         }

@@ -94,4 +94,18 @@ object AgentGroupRules {
         status = status,
         updatedAt = System.currentTimeMillis(),
     )
+
+    /**
+     * Conservative token estimate used only when a provider stream omits usage:
+     * ASCII text is ~4 chars per token, non-ASCII (CJK, emoji) is closer to one
+     * token per character, matching the FreeHand runtime's estimator.
+     */
+    fun estimateTokens(text: String): Int {
+        if (text.isEmpty()) return 0
+        var quarterTokens = 0L
+        for (ch in text) {
+            quarterTokens += if (ch.code < 128) 1L else 4L
+        }
+        return ((quarterTokens + 3L) / 4L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
 }

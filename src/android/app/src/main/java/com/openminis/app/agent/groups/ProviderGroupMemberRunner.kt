@@ -88,13 +88,21 @@ class ProviderGroupMemberRunner(
                 else -> Unit
             }
         }
-        val totalTokens = usage?.let {
+        val text = text.toString()
+        val reportedTokens = usage?.let {
             it.inputTokens.coerceAtLeast(0).toLong() + it.outputTokens.coerceAtLeast(0).toLong()
         }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: 0
+        // Some relays close a stream without a usage frame; fall back to a conservative
+        // estimate so token budgets and per-message counts cannot silently stay at zero.
+        val totalTokens = reportedTokens.takeIf { it > 0 } ?: (
+            AgentGroupRules.estimateTokens(systemPrompt) +
+                AgentGroupRules.estimateTokens(prompt) +
+                AgentGroupRules.estimateTokens(text)
+            ).coerceAtLeast(1)
         val label = entry.model.displayName.trim().ifEmpty { entry.model.id }
         AppLogger.info(TAG, "group=$groupId speaker=$speakerId model=$label tokens=$totalTokens")
         return GroupMemberReply(
-            text = text.toString(),
+            text = text,
             costUsd = 0.0,
             tokens = totalTokens,
             modelLabel = label,

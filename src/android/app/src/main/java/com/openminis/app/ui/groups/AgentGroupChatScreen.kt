@@ -123,7 +123,7 @@ fun AgentGroupChatScreen(
                 actions = {
                     if (group != null) {
                         if (group.status == GroupStatus.ACTIVE) {
-                            IconButton(onClick = { vm.setStatus(GroupStatus.PAUSED) }) {
+                            IconButton(onClick = { vm.pause() }) {
                                 Icon(Icons.Filled.Pause, contentDescription = "暂停群组")
                             }
                         } else {
@@ -174,9 +174,19 @@ fun AgentGroupChatScreen(
                         val streaming = state.streamingSpeakerId != null
                         val itemCount = state.messages.size + if (streaming) 1 else 0
                         val listState = rememberLazyListState()
-                        LaunchedEffect(itemCount, state.streamingText.length) {
+                        LaunchedEffect(itemCount) {
                             if (itemCount > 0) {
                                 runCatching { listState.scrollToItem(itemCount - 1) }
+                            }
+                        }
+                        val streamScrollTick = state.streamingText.length / 200
+                        LaunchedEffect(streamScrollTick) {
+                            if (streaming && itemCount > 0) {
+                                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                                // Follow a growing reply only while the reader is at the bottom.
+                                if (lastVisible >= itemCount - 2) {
+                                    runCatching { listState.scrollToItem(itemCount - 1) }
+                                }
                             }
                         }
                         if (itemCount == 0) {
@@ -267,7 +277,7 @@ fun AgentGroupChatScreen(
             group = group,
             roster = state.roster,
             onDismiss = { showSettings = false },
-            onSave = { name, goal, memo, routing, leadId, members, handoff, budget ->
+            onSave = { name, goal, memo, routing, leadId, members, handoff, budget, onDone ->
                 vm.updateGroup(
                     name = name,
                     goal = goal,
@@ -279,6 +289,7 @@ fun AgentGroupChatScreen(
                     budget = budget,
                 ) { error ->
                     if (error == null) showSettings = false
+                    onDone(error)
                 }
             },
         )
@@ -575,6 +586,7 @@ private fun GroupSettingsDialog(
         members: List<GroupMember>,
         handoffLimit: Int,
         budget: GroupBudget,
+        onDone: (String?) -> Unit,
     ) -> Unit,
 ) {
     var name by remember(group.id) { mutableStateOf(group.name) }
@@ -750,7 +762,9 @@ private fun GroupSettingsDialog(
                         members,
                         handoff,
                         GroupBudget(totalTokens = total, dailyTokens = daily, monthlyTokens = monthly),
-                    )
+                    ) { error ->
+                        if (error != null) errorText = error
+                    }
                 }
             }) { Text("保存") }
         },
@@ -787,13 +801,18 @@ private fun GroupTaskBoardDialog(
                         singleLine = true,
                     )
                     TextButton(
-                        enabled = draft.trim().isNotEmpty(),
+                        enabled = draft.trim().isNotEmpty() && group.tasks.size < AgentGroupLimits.MAX_TASKS,
                         onClick = {
                             onAdd(draft)
                             draft = ""
                         },
                     ) { Text("添加") }
                 }
+                Text(
+                    "任务 ${group.tasks.size}/${AgentGroupLimits.MAX_TASKS}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (group.tasks.isEmpty()) {
                     Text(
                         "暂无任务。任务看板会随每轮提示注入给所有成员，点击任务可切换 待办 → 进行中 → 已完成。",

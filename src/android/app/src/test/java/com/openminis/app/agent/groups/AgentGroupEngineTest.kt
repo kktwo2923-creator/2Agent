@@ -230,6 +230,11 @@ class AgentGroupEngineTest {
         assertThrows(IllegalArgumentException::class.java) {
             AgentGroupEngine.moveTask(g, "missing", GroupTaskStatus.DONE)
         }
+        val removed = AgentGroupEngine.removeTask(g, task.id)
+        assertTrue(removed.tasks.isEmpty())
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentGroupEngine.removeTask(removed, task.id)
+        }
     }
 
     @Test fun speakerPromptCarriesGoalMemoBoardAndOnlyRecentTranscript() {
@@ -432,6 +437,14 @@ class AgentGroupEngineTest {
         assertEquals("b", edited.leadId)
         assertEquals(2_000L, edited.budget.totalTokens)
         assertEquals(GroupStatus.PAUSED, AgentGroupRules.setStatus(edited, GroupStatus.PAUSED).status)
+    }
+
+    @Test fun rulesEstimateTokensConservatively() {
+        assertEquals(0, AgentGroupRules.estimateTokens(""))
+        assertEquals(1, AgentGroupRules.estimateTokens("a"))
+        assertEquals(25, AgentGroupRules.estimateTokens("a".repeat(100)))
+        assertEquals(100, AgentGroupRules.estimateTokens("中".repeat(100)))
+        assertTrue(AgentGroupRules.estimateTokens("中文") > AgentGroupRules.estimateTokens("ab"))
     }
 
     @Test fun codecRejectsCorruptGroupsWithoutPartialLoad() {

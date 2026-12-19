@@ -87,6 +87,9 @@ fun AgentGroupsScreen(
     var pendingDelete by remember { mutableStateOf<AgentGroup?>(null) }
     val names = remember(state.roster) { state.roster.associate { it.id to it.name } }
 
+    // Re-read on return from a room so a renamed group, new tokens or edited goal show here.
+    LaunchedEffect(Unit) { vm.refresh() }
+
     SettingsScaffold(
         title = "Agent 群组",
         onBack = onBack,
@@ -282,7 +285,9 @@ private fun CreateGroupDialog(
     var goal by remember { mutableStateOf(initialTemplate.goal) }
     var memo by remember { mutableStateOf(initialTemplate.memo) }
     var routing by remember { mutableStateOf(GroupRoutingMode.MENTION) }
-    var members by remember(roster) { mutableStateOf(membersForTemplate(initialTemplate, roster)) }
+    var members by remember(roster) {
+        mutableStateOf(membersForTemplate(template ?: initialTemplate, roster))
+    }
     var leadId by remember { mutableStateOf(members.firstOrNull()?.agentId) }
     var errorText by remember { mutableStateOf<String?>(null) }
     val templateTitles = remember { AgentGroupTemplates.all.map { it.title }.toSet() }

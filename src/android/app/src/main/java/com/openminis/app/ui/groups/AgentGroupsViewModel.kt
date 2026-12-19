@@ -33,8 +33,6 @@ class AgentGroupsViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(AgentGroupsUiState())
     val state: StateFlow<AgentGroupsUiState> = _state.asStateFlow()
 
-    init { refresh() }
-
     fun refresh() {
         viewModelScope.launch(Dispatchers.IO) {
             val roster = runCatching { repo.subAgents }.getOrDefault(emptyList())
