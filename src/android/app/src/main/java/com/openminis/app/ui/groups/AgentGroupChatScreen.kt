@@ -1,6 +1,7 @@
 package com.openminis.app.ui.groups
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -36,6 +38,8 @@ import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,12 +60,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.openminis.app.agent.groups.AgentGroup
 import com.openminis.app.agent.groups.AgentGroupEngine
@@ -74,6 +86,7 @@ import com.openminis.app.agent.groups.GroupStatus
 import com.openminis.app.agent.groups.GroupTaskStatus
 import com.openminis.app.data.model.SubAgentDefinition
 import com.openminis.app.ui.components.glassTopBarColors
+import com.openminis.app.ui.theme.ChatColors
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -298,7 +311,8 @@ fun AgentGroupChatScreen(
                     enabled = group.status == GroupStatus.ACTIVE,
                     draft = draft,
                     onDraftChange = { draft = it },
-                    memberNames = group.members.map { state.rosterNames[it.agentId] ?: it.agentId },
+                    members = group.members,
+                    names = state.rosterNames,
                     onSend = {
                         vm.send(draft)
                         draft = ""
@@ -313,6 +327,7 @@ fun AgentGroupChatScreen(
         GroupSettingsDialog(
             group = group,
             roster = state.roster,
+            modelGroups = state.modelGroups,
             onDismiss = { showSettings = false },
             onSave = { name, goal, memo, routing, leadId, members, handoff, budget, onDone ->
                 vm.updateGroup(
@@ -416,7 +431,92 @@ private fun GroupSummaryBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    group.members.forEach { member ->
+                        GroupAvatar(member, names[member.agentId] ?: member.agentId, 22.dp)
+                    }
+                }
             }
+        }
+    }
+}
+
+private val AVATAR_EMOJIS = listOf("", "🧠", "🛠️", "🔍", "🧪", "📝", "🎨", "🧭", "⚖️", "🚀")
+
+// Dark, saturated fills with white glyphs: each pair stays readable at 22–32dp.
+private val AVATAR_COLORS = listOf(
+    Color(0xFF2F6FED), Color(0xFF8E44AD), Color(0xFF0F766E), Color(0xFFC2410C),
+    Color(0xFFBE185D), Color(0xFFB45309), Color(0xFF1D4ED8), Color(0xFF047857),
+)
+
+private fun avatarColor(id: String): Color =
+    AVATAR_COLORS[Math.floorMod(id.hashCode(), AVATAR_COLORS.size)]
+
+private fun avatarInitials(name: String): String {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty()) return "?"
+    val first = trimmed.first()
+    if (first.code >= 128) return first.toString()
+    val words = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+    return if (words.size >= 2) "${words[0].first()}${words[1].first()}".uppercase()
+    else trimmed.take(2).uppercase()
+}
+
+private fun nextAvatar(current: String): String {
+    val index = AVATAR_EMOJIS.indexOf(current)
+    return AVATAR_EMOJIS[(index + 1) % AVATAR_EMOJIS.size]
+}
+
+/** Grok-Bot style seat avatar: an emoji when the user picked one, else generated initials. */
+@Composable
+private fun GroupAvatar(member: GroupMember?, name: String, size: Dp) {
+    val avatar = member?.avatar.orEmpty()
+    Box(
+        modifier = Modifier.size(size).clip(CircleShape).background(avatarColor(member?.agentId ?: name)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (avatar.isNotBlank()) {
+            Text(avatar, fontSize = (size.value * 0.55f).sp)
+        } else {
+            Text(
+                avatarInitials(name),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+private fun mentionRegex(names: List<String>): Regex? {
+    val tokens = (names.filter { it.isNotBlank() } + listOf("everyone", "all"))
+        .distinct()
+        .sortedByDescending { it.length }
+        .map { Regex.escape(it) }
+    if (tokens.isEmpty()) return null
+    return Regex("(?<![A-Za-z0-9_])@(?:" + tokens.joinToString("|") + ")(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
+}
+
+/** Highlights @member / @everyone tokens with a link colour so mentions read as mentions. */
+private fun highlightMentions(
+    text: String,
+    names: List<String>,
+    color: Color,
+    underline: Boolean,
+): AnnotatedString {
+    val regex = mentionRegex(names) ?: return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        regex.findAll(text).forEach { match ->
+            addStyle(
+                SpanStyle(
+                    color = color,
+                    fontWeight = FontWeight.Medium,
+                    textDecoration = if (underline) TextDecoration.Underline else null,
+                ),
+                match.range.first,
+                match.range.last + 1,
+            )
         }
     }
 }
@@ -437,7 +537,14 @@ private fun GroupMessageBubble(
                 ) {
                     SelectionContainer {
                         Text(
-                            message.text,
+                            // The user's bubble is already blue, so a blue mention would be
+                            // unreadable there; white + underline keeps it distinguishable.
+                            highlightMentions(
+                                message.text,
+                                group.members.mapNotNull { names[it.agentId] },
+                                MaterialTheme.colorScheme.onPrimary,
+                                underline = true,
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.widthIn(max = 420.dp).padding(horizontal = 14.dp, vertical = 10.dp),
                         )
@@ -449,12 +556,16 @@ private fun GroupMessageBubble(
             val name = message.speakerName.ifBlank {
                 message.speakerId?.let { names[it] ?: it } ?: "成员"
             }
-            val role = group.members.firstOrNull { it.agentId == message.speakerId }?.role.orEmpty()
+            val member = group.members.firstOrNull { it.agentId == message.speakerId }
+            val role = member?.role.orEmpty()
+            val mentionNames = group.members.mapNotNull { names[it.agentId] }
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    GroupAvatar(member, name, 28.dp)
+                    Spacer(Modifier.size(6.dp))
                     Text(
                         name,
                         style = MaterialTheme.typography.labelLarge,
@@ -489,7 +600,7 @@ private fun GroupMessageBubble(
                 ) {
                     SelectionContainer {
                         Text(
-                            message.text,
+                            highlightMentions(message.text, mentionNames, ChatColors.link, underline = false),
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                         )
@@ -537,17 +648,22 @@ private fun StreamingBubble(
     text: String,
     group: AgentGroup,
 ) {
-    val role = group.members.firstOrNull { it.agentId == speakerId }?.role.orEmpty()
+    val member = group.members.firstOrNull { it.agentId == speakerId }
+    val role = member?.role.orEmpty()
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+        GroupAvatar(member, speakerName.ifBlank { "成员" }, 28.dp)
+        Spacer(Modifier.size(6.dp))
         Text(
             speakerName.ifBlank { "成员" },
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.SemiBold,
         )
+        }
         if (role.isNotBlank()) {
             Text(
                 role,
@@ -576,7 +692,8 @@ private fun GroupComposer(
     enabled: Boolean,
     draft: String,
     onDraftChange: (String) -> Unit,
-    memberNames: List<String>,
+    members: List<GroupMember>,
+    names: Map<String, String>,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
 ) {
@@ -584,16 +701,23 @@ private fun GroupComposer(
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
             // One tap inserts the exact mention the router matches on, so the user
             // never has to remember or mistype a member name.
-            if (enabled && !running && memberNames.isNotEmpty()) {
+            if (enabled && !running && members.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    memberNames.forEach { name ->
+                    members.forEach { member ->
+                        val name = names[member.agentId] ?: member.agentId
                         FilterChip(
                             selected = false,
                             onClick = { onDraftChange(appendMention(draft, name)) },
-                            label = { Text("@${name.take(14)}") },
+                            label = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    GroupAvatar(member, name, 18.dp)
+                                    Spacer(Modifier.size(4.dp))
+                                    Text("@$name", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            },
                         )
                     }
                 }
@@ -663,6 +787,7 @@ private fun parseTokenLimit(text: String): Pair<Long?, Boolean> {
 private fun GroupSettingsDialog(
     group: AgentGroup,
     roster: List<SubAgentDefinition>,
+    modelGroups: List<Pair<String, String>>,
     onDismiss: () -> Unit,
     onSave: (
         name: String,
@@ -687,6 +812,7 @@ private fun GroupSettingsDialog(
     var members by remember(group.id) { mutableStateOf(group.members) }
     var leadId by remember(group.id) { mutableStateOf(group.leadId ?: group.members.firstOrNull()?.agentId) }
     var errorText by remember(group.id) { mutableStateOf<String?>(null) }
+    var expandedMemberId by remember(group.id) { mutableStateOf<String?>(null) }
 
     val candidates = remember(group.id, roster) {
         val online = roster.map { it.id to it.name }
@@ -811,6 +937,78 @@ private fun GroupSettingsDialog(
                     }
                 }
                 if (members.isNotEmpty()) {
+                    Text("成员头像与模型", style = MaterialTheme.typography.labelMedium)
+                    members.forEach { member ->
+                        val label = candidates.firstOrNull { it.first == member.agentId }?.second ?: member.agentId
+                        val modelName = modelGroups.firstOrNull { it.first == member.modelGroupId }?.second
+                            ?: "跟随子代理"
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(44.dp).clickable {
+                                        members = members.map {
+                                            if (it.agentId == member.agentId) it.copy(avatar = nextAvatar(it.avatar)) else it
+                                        }
+                                    },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    GroupAvatar(member, label, 32.dp)
+                                }
+                                Spacer(Modifier.size(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(label, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        member.role.ifBlank { "未设置职责" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Box {
+                                    TextButton(
+                                        onClick = { expandedMemberId = member.agentId },
+                                        modifier = Modifier.widthIn(max = 150.dp),
+                                    ) {
+                                        Text(modelName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    DropdownMenu(
+                                        expanded = expandedMemberId == member.agentId,
+                                        onDismissRequest = { expandedMemberId = null },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("跟随子代理设置") },
+                                            onClick = {
+                                                members = members.map {
+                                                    if (it.agentId == member.agentId) it.copy(modelGroupId = null) else it
+                                                }
+                                                expandedMemberId = null
+                                            },
+                                        )
+                                        modelGroups.forEach { (groupId, groupName) ->
+                                            DropdownMenuItem(
+                                                text = { Text(groupName) },
+                                                onClick = {
+                                                    members = members.map {
+                                                        if (it.agentId == member.agentId) it.copy(modelGroupId = groupId) else it
+                                                    }
+                                                    expandedMemberId = null
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text("点头像切换 emoji；模型选择仅对这个群里的该成员生效。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("主持人", style = MaterialTheme.typography.labelMedium)
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

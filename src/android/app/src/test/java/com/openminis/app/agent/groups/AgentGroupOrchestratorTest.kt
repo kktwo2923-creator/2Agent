@@ -80,7 +80,7 @@ class AgentGroupOrchestratorTest {
         val calls = ArrayList<String>()
         val prompts = HashMap<String, String>()
         val systemPrompts = HashMap<String, String>()
-        val runner = GroupMemberRunner { _, speakerId, _, systemPrompt, prompt, onDelta ->
+        val runner = GroupMemberRunner { _, speakerId, _, _, systemPrompt, prompt, onDelta ->
             calls += speakerId
             prompts[speakerId] = prompt
             systemPrompts[speakerId] = systemPrompt
@@ -139,7 +139,7 @@ class AgentGroupOrchestratorTest {
         assertTrue(events.any { it is GroupTurnEvent.MessageAdded && it.message.role == GroupMessage.ROLE_USER })
 
         // Next user message gets a new round number and starts from the lead again.
-        val second = orchestrator(store, GroupMemberRunner { _, speakerId, _, _, _, _ ->
+        val second = orchestrator(store, GroupMemberRunner { _, speakerId, _, _, _, _, _ ->
             GroupMemberReply(text = "收到 $speakerId", tokens = 10)
         }).sendUserMessage("g1", "继续", roster)!!
         assertEquals(2, second.messages.last { it.role == GroupMessage.ROLE_USER }.round)
@@ -147,12 +147,34 @@ class AgentGroupOrchestratorTest {
         assertEquals(160L, store.group("g1")!!.spentTotalTokens)
     }
 
+    @Test fun memberModelOverrideReachesTheRunner() = runBlocking {
+        val store = MemoryStore().apply {
+            save(
+                newGroup().copy(
+                    members = listOf(
+                        GroupMember("a", "架构评审", "🧠", "mg-strong"),
+                        GroupMember("b", "主持与收口"),
+                        GroupMember("c", "代码审查"),
+                    ),
+                ),
+            )
+        }
+        val seen = HashMap<String, String?>()
+        val result = orchestrator(store, GroupMemberRunner { _, speakerId, _, modelGroupId, _, _, _ ->
+            seen[speakerId] = modelGroupId
+            GroupMemberReply(text = "完成")
+        }).sendUserMessage("g1", "@架构师 请看", roster)!!
+        assertNull(result.stoppedReason)
+        assertEquals("mg-strong", seen["a"])
+        assertNull(seen["b"])
+    }
+
     @Test fun tokenBudgetStopsBeforeTheNextSpeakerAndRecordsNotice() = runBlocking {
         val store = MemoryStore().apply {
             save(newGroup(budget = GroupBudget(totalTokens = 100)))
         }
         val calls = ArrayList<String>()
-        val result = orchestrator(store, GroupMemberRunner { _, speakerId, _, _, _, _ ->
+        val result = orchestrator(store, GroupMemberRunner { _, speakerId, _, _, _, _, _ ->
             calls += speakerId
             GroupMemberReply(text = "@Reviewer 请看", tokens = 100)
         }).sendUserMessage("g1", "@General Sub Agent 开始", roster)!!
@@ -167,7 +189,7 @@ class AgentGroupOrchestratorTest {
 
     @Test fun runnerErrorStopsTurnWithoutAgentMessage() = runBlocking {
         val store = MemoryStore().apply { save(newGroup()) }
-        val result = orchestrator(store, GroupMemberRunner { _, _, _, _, _, _ ->
+        val result = orchestrator(store, GroupMemberRunner { _, _, _, _, _, _, _ ->
             throw IllegalStateException("provider down")
         }).sendUserMessage("g1", "开始", roster)!!
         assertNotNull(result.stoppedReason)
@@ -183,7 +205,7 @@ class AgentGroupOrchestratorTest {
         val started = System.nanoTime()
         val result = orchestrator(
             store,
-            GroupMemberRunner { _, _, _, _, _, _ ->
+            GroupMemberRunner { _, _, _, _, _, _, _ ->
                 delay(500)
                 GroupMemberReply(text = "too late")
             },
@@ -197,7 +219,7 @@ class AgentGroupOrchestratorTest {
 
     @Test fun blankReplyIsNotStoredButUsageIsCharged() = runBlocking {
         val store = MemoryStore().apply { save(newGroup()) }
-        val result = orchestrator(store, GroupMemberRunner { _, _, _, _, _, _ ->
+        val result = orchestrator(store, GroupMemberRunner { _, _, _, _, _, _, _ ->
             GroupMemberReply(text = "   ", tokens = 42)
         }).sendUserMessage("g1", "开始", roster)!!
         assertNotNull(result.stoppedReason)
@@ -209,7 +231,7 @@ class AgentGroupOrchestratorTest {
     @Test fun pausedGroupRecordsNoticeAndDoesNotCallModel() = runBlocking {
         val store = MemoryStore().apply { save(newGroup(status = GroupStatus.PAUSED)) }
         var called = false
-        val result = orchestrator(store, GroupMemberRunner { _, _, _, _, _, _ ->
+        val result = orchestrator(store, GroupMemberRunner { _, _, _, _, _, _, _ ->
             called = true
             GroupMemberReply(text = "x")
         }).sendUserMessage("g1", "开始", roster)!!
@@ -220,7 +242,7 @@ class AgentGroupOrchestratorTest {
 
     @Test fun missingGroupAndBlankMessageAreHandled() = runBlocking {
         val store = MemoryStore().apply { save(newGroup()) }
-        val orch = orchestrator(store, GroupMemberRunner { _, _, _, _, _, _ -> GroupMemberReply(text = "x") })
+        val orch = orchestrator(store, GroupMemberRunner { _, _, _, _, _, _, _ -> GroupMemberReply(text = "x") })
         assertNull(orch.sendUserMessage("missing", "hi", roster))
         var threw = false
         try {
@@ -236,7 +258,7 @@ class AgentGroupOrchestratorTest {
         val store = MemoryStore().apply { save(newGroup()) }
         val started = CompletableDeferred<Unit>()
         val gate = CompletableDeferred<Unit>()
-        val orch = orchestrator(store, GroupMemberRunner { _, speakerId, _, _, _, _ ->
+        val orch = orchestrator(store, GroupMemberRunner { _, speakerId, _, _, _, _, _ ->
             if (speakerId == "b") {
                 started.complete(Unit)
                 gate.await()
@@ -258,7 +280,7 @@ class AgentGroupOrchestratorTest {
     @Test fun cancellingTheTurnRecordsInterruptionAndClearsRunningState() = runBlocking {
         val store = MemoryStore().apply { save(newGroup()) }
         val entered = CompletableDeferred<Unit>()
-        val orch = orchestrator(store, GroupMemberRunner { _, _, _, _, _, _ ->
+        val orch = orchestrator(store, GroupMemberRunner { _, _, _, _, _, _, _ ->
             entered.complete(Unit)
             delay(10_000)
             GroupMemberReply(text = "never")
@@ -279,7 +301,7 @@ class AgentGroupOrchestratorTest {
             save(newGroup(routing = GroupRoutingMode.MODERATED, leadId = "b", handoffLimit = 2))
         }
         val calls = ArrayList<String>()
-        val result = orchestrator(store, GroupMemberRunner { _, speakerId, _, _, _, _ ->
+        val result = orchestrator(store, GroupMemberRunner { _, speakerId, _, _, _, _, _ ->
             calls += speakerId
             when (speakerId) {
                 "b" -> if (calls.size > 1) GroupMemberReply(text = "结论：可发布") else GroupMemberReply(text = "@Reviewer 请审查")

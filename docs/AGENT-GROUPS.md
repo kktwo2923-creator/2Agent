@@ -4,7 +4,7 @@
 
 目标：在 2Agent 的 Android 单机架构里加入「Agent 群组」——多个已有子代理像群聊成员一样共同推进一个目标，而不是传统父代理调用一次性子代理任务。参考 `dsh-grok-bot` 群聊层的产品形态，基础设施保持在宿主侧、可离线运行、可单测。
 
-当前状态：**第一版端到端可用**（模型调用 + 持久化 + 群聊界面 + 设置入口），已完成第二轮复核、第三/四轮性能与缓存优化，以及 UI/UX 审核修复。
+当前状态：**第一版端到端可用**（模型调用 + 持久化 + 群聊界面 + 设置入口），已完成第二轮复核、第三/四轮性能与缓存优化、UI/UX 审核，以及成员头像 / @ 高亮 / 独立模型。
 
 ## 与现有子代理的区别
 
@@ -58,7 +58,7 @@
 - `AgentGroupCodec.kt`：版本化 JSON 编解码；旧版本没有 token 字段的群组/消息按 0 加载；损坏数据返回 `null`。
 - `AgentGroupStore.kt` / `AgentGroupFileStore.kt`：`filesDir/agent-groups/group-<id>.json` 与 `messages-<id>.json`。群元数据原子重命名写入；消息日志是追加式 NDJSON + 进程内缓存，单条追加 O(1)（不再每次重写整段数组），超过 2,000 + 200 水位才压缩回 2,000；兼容旧数组文件并在首次读取时迁移，旧文件损坏改名 `.corrupt`，截断尾行自动隔离恢复。非法 id/损坏/异名/临时文件忽略。
 - `AgentGroupOrchestrator.kt`：一轮协作编排。写入用户消息 → `startTurn` → 对每个 `nextSpeaker` 调用 runner（传入稳定 system + 动态 user prompt；流式回调 / 单次 180 秒超时 / 取消 / 异常收口）→ `chargeUsage` 保存 → 写入成员消息与 `@` 提及 → `afterReply` 直到队列空、预算停、错误、取消或单轮 24 次调用上限。回合内维护本地追加式 transcript 视图，避免每个发言人重复从存储复制整段历史。同群并发发送用 `active` 集合拒绝；用户取消会持久化「本轮已中断」并清理运行状态。
-- `ProviderGroupMemberRunner.kt`：按子代理定义解析模型（固定 Model Group 优先 → 用户默认主组 → 任意可用条目），用稳定 UUID（`group:speaker`）作为 session id 保持会话头/提示缓存稳定；system 只放该成员跨轮稳定的身份/职责/目标/备忘录/名册与 instructions，跨轮缓存命中更高；流式收集文本与 usage；没有 usage 帧时回退字符估算；每次最多 4,096 输出 token。
+- `ProviderGroupMemberRunner.kt`：按成员群内模型覆盖优先，其次子代理定义（固定 Model Group → 用户默认主组 → 任意可用条目），用稳定 UUID（`group:speaker`）作为 session id 保持会话头/提示缓存稳定；system 只放该成员跨轮稳定的身份/职责/目标/备忘录/名册与 instructions，跨轮缓存命中更高；流式收集文本与 usage；没有 usage 帧时回退字符估算；每次最多 4,096 输出 token。
 
 ### Android 界面与调度（`src/main/java/com/openminis/app/ui/groups/`）
 
@@ -141,11 +141,17 @@
 - 成员 `@` Chip 在 6 个长名称时会横向滚动；未做语音输入与平板专门布局验证。
 - 本轮改动未在真机/模拟器做目视验证（本机无 Android SDK），仅完成语法扫描与源码守卫核对。
 
+## 成员头像、@ 高亮与独立模型
+
+1. **头像**：每个群成员在摘要条、消息头、流式气泡、输入栏 `@` Chip 与设置里都有头像。默认按成员 id 稳定分配深色底 + 白色首字母（中文取首字、英文取前两个词首字母）；点头像可在 🧠 🛠️ 🔍 🧪 📝 🎨 🧭 ⚖️ 🚀 与首字母之间循环。头像与群组一起持久化。
+2. **@ 提及高亮**：成员消息里的 `@成员名` / `@everyone` / `@all` 用聊天调色板的链接蓝（浅色 `#0A6CD9`、深色 `#0A84FF`，此前已按 WCAG 校验）加粗显示，边界规则与路由解析一致（忽略邮箱地址）。用户自己的气泡本身是蓝色，蓝色提及会不可读，因此那里使用白色加粗 + 下划线。
+3. **成员独立模型**：`GroupMember.modelGroupId` 为空时沿用子代理自身设置；在群组设置里可为每个成员单独选择 Model Group（`跟随子代理设置` 或任一已配置模型组），只影响这个群里的该成员。覆盖值随群组 JSON 持久化，旧数据无该字段时按“跟随子代理”加载。
+
 ## 验证
 
 ```
 # 纯 Kotlin 核心（kotlinc 2.1.0 + JUnit 4.13.2 + org.json + coroutines-core 1.9.0）
-AgentGroupEngineTest + AgentGroupOrchestratorTest + AgentGroupFileStoreTest: 40 tests, OK
+AgentGroupEngineTest + AgentGroupOrchestratorTest + AgentGroupFileStoreTest: 42 tests, OK
 
 # 仓库既有测试
 node tools/bridge.test.mjs                                -> 6 pass / 0 fail
@@ -153,7 +159,7 @@ python3 tools/runtime.test.py                             -> 15 tests OK
 python3 src/shared/usage/check_vectors.py ...             -> 44 / 44
 ```
 
-覆盖：@ 解析、四种路由、交接上限、主持人收口、USD/token 预算窗口与止损、任务看板增删改、提示词拆分/稳定前缀/块锚定窗口与历史截断、导出/搜索、模板、规则校验与 token 估算、编解码兼容、追加式 NDJSON 日志/旧数组迁移/截断尾行恢复/水位压缩/缓存失效/损坏文件容错、编排流式事件/用量/预算/异常/超时/空回复/暂停/并发拒绝/取消。
+覆盖：@ 解析、四种路由、交接上限、主持人收口、USD/token 预算窗口与止损、任务看板增删改、提示词拆分/稳定前缀/块锚定窗口与历史截断、成员头像/模型覆盖编解码与校验、模型覆盖传递到 runner、导出/搜索、模板、规则校验与 token 估算、编解码兼容、追加式 NDJSON 日志/旧数组迁移/截断尾行恢复/水位压缩/缓存失效/损坏文件容错、编排流式事件/用量/预算/异常/超时/空回复/暂停/并发拒绝/取消。
 
 **本机未执行**：Android SDK 缺失，未运行 Gradle 编译与 `:app:testDebugUnitTest`（含 `SettingsSplitTest`、Robolectric 测试与新界面编译）；需在 Android 构建环境执行一次完整构建与群聊实机验证。
 

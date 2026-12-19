@@ -12,6 +12,8 @@ object AgentGroupLimits {
     const val MAX_MEMBERS = 6
     const val NAME_MAX = 60
     const val ROLE_MAX = 80
+    const val AVATAR_MAX = 8
+    const val MODEL_GROUP_ID_MAX = 120
     const val GOAL_MAX = 1000
     const val MEMO_MAX = 2000
     const val TASK_TITLE_MAX = 200
@@ -59,6 +61,14 @@ data class GroupMember(
     val agentId: String,
     /** Optional free-text duty inside this group, e.g. "architecture reviewer". */
     val role: String = "",
+    /** Optional emoji avatar; empty falls back to generated initials. */
+    val avatar: String = "",
+    /**
+     * Per-group model override (a Model Group id). Null keeps the sub agent's own
+     * pinned group / default resolution, so one member can run a cheaper or
+     * stronger model than its global definition.
+     */
+    val modelGroupId: String? = null,
 )
 
 data class GroupTask(

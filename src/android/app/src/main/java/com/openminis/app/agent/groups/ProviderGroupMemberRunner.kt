@@ -33,13 +33,15 @@ class ProviderGroupMemberRunner(
         groupId: String,
         speakerId: String,
         memberName: String,
+        modelGroupId: String?,
         systemPrompt: String,
         prompt: String,
         onDelta: (String) -> Unit,
     ): GroupMemberReply {
         val def = repo.subAgent(speakerId)
             ?: error("子代理「$memberName」不存在或已被删除。")
-        val entry = resolveEntry(def.modelGroupId)
+        // A per-group member override outranks the sub agent's own pinned group.
+        val entry = resolveEntry(modelGroupId ?: def.modelGroupId)
             ?: error("没有可用模型：请先在设置中配置 Provider 与模型。")
         val instance = repo.instance(entry.providerInstanceId)
             ?: error("模型所属 Provider 实例已不存在。")

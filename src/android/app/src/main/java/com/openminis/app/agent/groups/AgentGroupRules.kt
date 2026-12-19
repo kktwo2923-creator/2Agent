@@ -25,7 +25,13 @@ object AgentGroupRules {
             require(seen.add(id)) { "成员不能重复。" }
             val role = member.role.trim()
             require(role.length <= AgentGroupLimits.ROLE_MAX) { "成员职责最多 ${AgentGroupLimits.ROLE_MAX} 字。" }
-            GroupMember(id, role)
+            val avatar = member.avatar.trim()
+            require(avatar.length <= AgentGroupLimits.AVATAR_MAX) { "头像最多 ${AgentGroupLimits.AVATAR_MAX} 个字符。" }
+            val modelGroupId = member.modelGroupId?.trim()?.takeIf { it.isNotEmpty() }
+            require(modelGroupId == null || modelGroupId.length <= AgentGroupLimits.MODEL_GROUP_ID_MAX) {
+                "模型组 id 过长。"
+            }
+            GroupMember(id, role, avatar, modelGroupId)
         }
         val lead = group.leadId?.trim()?.takeIf { it.isNotEmpty() }
         require(lead == null || lead in seen) { "主持人必须是群成员。" }

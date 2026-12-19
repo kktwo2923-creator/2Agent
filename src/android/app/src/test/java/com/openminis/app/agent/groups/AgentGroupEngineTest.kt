@@ -511,6 +511,42 @@ class AgentGroupEngineTest {
         assertTrue(AgentGroupRules.estimateTokens("中文") > AgentGroupRules.estimateTokens("ab"))
     }
 
+    @Test fun memberAvatarAndModelOverrideRoundTripAndValidate() {
+        val g = group().copy(
+            members = listOf(
+                GroupMember("a", "架构评审", "🧠", "mg-strong"),
+                GroupMember("b", "主持与收口"),
+            ),
+        )
+        val decoded = AgentGroupCodec.decodeGroup(AgentGroupCodec.encodeGroup(g))!!
+        assertEquals(g, decoded)
+        assertEquals("🧠", decoded.members.first().avatar)
+        assertEquals("mg-strong", decoded.members.first().modelGroupId)
+
+        // A member written before avatar / model fields existed still loads.
+        val legacy = JSONObject(AgentGroupCodec.encodeGroup(g)).apply {
+            val member = getJSONArray("members").getJSONObject(0)
+            member.remove("avatar")
+            member.remove("modelGroupId")
+        }
+        val old = AgentGroupCodec.decodeGroup(legacy.toString())!!
+        assertEquals("", old.members.first().avatar)
+        assertNull(old.members.first().modelGroupId)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentGroupRules.normalize(g.copy(members = listOf(
+                GroupMember("a", "x", "x".repeat(AgentGroupLimits.AVATAR_MAX + 1)),
+                GroupMember("b"),
+            )))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AgentGroupRules.normalize(g.copy(members = listOf(
+                GroupMember("a", "x", modelGroupId = "m".repeat(AgentGroupLimits.MODEL_GROUP_ID_MAX + 1)),
+                GroupMember("b"),
+            )))
+        }
+    }
+
     @Test fun codecRejectsCorruptGroupsWithoutPartialLoad() {
         val good = JSONObject(AgentGroupCodec.encodeGroup(group()))
         for (bad in listOf(

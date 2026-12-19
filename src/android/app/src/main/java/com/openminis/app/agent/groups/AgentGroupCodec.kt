@@ -24,7 +24,13 @@ object AgentGroupCodec {
         group.leadId?.let { json.put("leadId", it) }
         json.put("members", JSONArray().apply {
             for (member in group.members) {
-                put(JSONObject().put("agentId", member.agentId).put("role", member.role))
+                put(
+                    JSONObject()
+                        .put("agentId", member.agentId)
+                        .put("role", member.role)
+                        .put("avatar", member.avatar)
+                        .apply { member.modelGroupId?.let { put("modelGroupId", it) } },
+                )
             }
         })
         json.put("handoffLimit", group.handoffLimit)
@@ -65,8 +71,15 @@ object AgentGroupCodec {
                 val m = membersJson.getJSONObject(i)
                 val agentId = m.getString("agentId").trim()
                 val role = m.optString("role", "")
+                val avatar = m.optString("avatar", "")
+                val modelGroupId = if (m.has("modelGroupId") && !m.isNull("modelGroupId")) {
+                    m.getString("modelGroupId").trim().takeIf { it.isNotEmpty() }
+                } else null
                 if (agentId.isEmpty() || !seen.add(agentId) || role.length > AgentGroupLimits.ROLE_MAX) return null
-                members.add(GroupMember(agentId, role))
+                if (avatar.length > AgentGroupLimits.AVATAR_MAX ||
+                    (modelGroupId != null && modelGroupId.length > AgentGroupLimits.MODEL_GROUP_ID_MAX)
+                ) return null
+                members.add(GroupMember(agentId, role, avatar, modelGroupId))
             }
             if (members.size !in AgentGroupLimits.MIN_MEMBERS..AgentGroupLimits.MAX_MEMBERS) return null
             val handoff = json.getInt("handoffLimit")

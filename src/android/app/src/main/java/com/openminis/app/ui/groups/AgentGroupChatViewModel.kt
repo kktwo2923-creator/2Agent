@@ -37,6 +37,8 @@ data class AgentGroupChatUiState(
     val messages: List<GroupMessage> = emptyList(),
     val roster: List<SubAgentDefinition> = emptyList(),
     val rosterNames: Map<String, String> = emptyMap(),
+    /** Configured Model Groups as (id, name), for per-member model overrides. */
+    val modelGroups: List<Pair<String, String>> = emptyList(),
     val loading: Boolean = true,
     val running: Boolean = false,
     val streamingSpeakerId: String? = null,
@@ -70,6 +72,9 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val roster = runCatching { repo.subAgents }.getOrDefault(emptyList())
             val names = roster.associate { it.id to it.name }
+            val modelGroups = runCatching {
+                repo.config.value.modelGroups.map { it.id to it.name }
+            }.getOrDefault(emptyList())
             val group = runCatching { store.group(groupId) }.getOrNull()
             val messages = runCatching { store.messages(groupId) }.getOrDefault(emptyList())
             _state.value = AgentGroupChatUiState(
@@ -78,6 +83,7 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
                 messages = messages,
                 roster = roster,
                 rosterNames = names,
+                modelGroups = modelGroups,
                 loading = false,
             )
         }

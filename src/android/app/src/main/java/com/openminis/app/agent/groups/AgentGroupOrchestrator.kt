@@ -28,6 +28,7 @@ fun interface GroupMemberRunner {
         groupId: String,
         speakerId: String,
         memberName: String,
+        modelGroupId: String?,
         systemPrompt: String,
         prompt: String,
         onDelta: (String) -> Unit,
@@ -151,6 +152,7 @@ class AgentGroupOrchestrator(
                 break
             }
             val speakerName = roster[speakerId]?.trim()?.takeIf { it.isNotEmpty() } ?: speakerId
+            val member = group.members.firstOrNull { it.agentId == speakerId }
             val prompts = AgentGroupEngine.speakerPrompts(
                 group = group,
                 roster = roster,
@@ -162,7 +164,14 @@ class AgentGroupOrchestrator(
 
             val reply = try {
                 withTimeout(callTimeoutMs) {
-                    runner.run(groupId, speakerId, speakerName, prompts.system, prompts.user) { delta ->
+                    runner.run(
+                        groupId,
+                        speakerId,
+                        speakerName,
+                        member?.modelGroupId,
+                        prompts.system,
+                        prompts.user,
+                    ) { delta ->
                         if (delta.isNotEmpty()) {
                             onEvent(GroupTurnEvent.SpeakerDelta(speakerId, delta))
                         }
