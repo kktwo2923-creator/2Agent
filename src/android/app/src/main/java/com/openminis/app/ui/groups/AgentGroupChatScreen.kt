@@ -1,5 +1,6 @@
 package com.openminis.app.ui.groups
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -84,8 +86,14 @@ fun AgentGroupChatScreen(
     val state by vm.state.collectAsState()
     var showSettings by remember { mutableStateOf(false) }
     var showTasks by remember { mutableStateOf(false) }
+    var showLeaveConfirm by remember { mutableStateOf(false) }
+    var draft by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(groupId) { vm.open(groupId) }
+
+    // Leaving while a round is running would silently cancel it (and spend the
+    // partial call), so the system back gesture asks first.
+    BackHandler(enabled = state.running) { showLeaveConfirm = true }
 
     val group = state.group
     Scaffold(
@@ -103,7 +111,11 @@ fun AgentGroupChatScreen(
                         )
                         if (group != null) {
                             Text(
-                                "${group.routing.label} · ${group.status.label} · ${group.members.size} 人",
+                                if (state.running && state.streamingSpeakerName.isNotBlank()) {
+                                    "${state.streamingSpeakerName} 发言中… · ${group.routing.label}"
+                                } else {
+                                    "${group.routing.label} · ${group.status.label} · ${group.members.size} 人"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -114,8 +126,7 @@ fun AgentGroupChatScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = {
-                        vm.stop()
-                        onBack()
+                        if (state.running) showLeaveConfirm = true else onBack()
                     }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
@@ -176,7 +187,12 @@ fun AgentGroupChatScreen(
                         val listState = rememberLazyListState()
                         LaunchedEffect(itemCount) {
                             if (itemCount > 0) {
-                                runCatching { listState.scrollToItem(itemCount - 1) }
+                                // Follow new messages only while the reader is at the bottom;
+                                // scrolling up to read history must not be yanked back.
+                                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                                if (lastVisible == -1 || lastVisible >= itemCount - 2) {
+                                    runCatching { listState.scrollToItem(itemCount - 1) }
+                                }
                             }
                         }
                         val streamScrollTick = state.streamingText.length / 200
@@ -208,6 +224,21 @@ fun AgentGroupChatScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
                                 )
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { draft = "请主持人先拆解任务并分配" },
+                                        label = { Text("让主持人拆解") },
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { draft = "@everyone 请各自给出结论" },
+                                        label = { Text("全员给结论") },
+                                    )
+                                }
                             }
                         } else {
                             LazyColumn(
@@ -250,12 +281,12 @@ fun AgentGroupChatScreen(
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.weight(1f),
                         )
-                        IconButton(onClick = vm::dismissNotice, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = vm::dismissNotice, modifier = Modifier.size(40.dp)) {
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = "关闭提示",
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -265,7 +296,13 @@ fun AgentGroupChatScreen(
                 GroupComposer(
                     running = state.running,
                     enabled = group.status == GroupStatus.ACTIVE,
-                    onSend = vm::send,
+                    draft = draft,
+                    onDraftChange = { draft = it },
+                    memberNames = group.members.map { state.rosterNames[it.agentId] ?: it.agentId },
+                    onSend = {
+                        vm.send(draft)
+                        draft = ""
+                    },
                     onStop = vm::stop,
                 )
             }
@@ -291,6 +328,24 @@ fun AgentGroupChatScreen(
                     if (error == null) showSettings = false
                     onDone(error)
                 }
+            },
+        )
+    }
+
+    if (showLeaveConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLeaveConfirm = false },
+            title = { Text("离开群组？") },
+            text = { Text("本轮仍在进行，离开会立即停止当前回合，已产生的用量会照常记录。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLeaveConfirm = false
+                    vm.stop()
+                    onBack()
+                }) { Text("停止并离开", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLeaveConfirm = false }) { Text("继续等待") }
             },
         )
     }
@@ -380,11 +435,13 @@ private fun GroupMessageBubble(
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
                 ) {
-                    Text(
-                        message.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.widthIn(max = 320.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
+                    SelectionContainer {
+                        Text(
+                            message.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.widthIn(max = 420.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
                 }
             }
         }
@@ -430,11 +487,13 @@ private fun GroupMessageBubble(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp),
                 ) {
-                    Text(
-                        message.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
+                    SelectionContainer {
+                        Text(
+                            message.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
                 }
                 if (message.tokens > 0 || message.costUsd > 0.0) {
                     Text(
@@ -515,54 +574,82 @@ private fun StreamingBubble(
 private fun GroupComposer(
     running: Boolean,
     enabled: Boolean,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    memberNames: List<String>,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
 ) {
-    var draft by rememberSaveable { mutableStateOf("") }
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { if (it.length <= AgentGroupChatViewModel.MAX_MESSAGE_INPUT) draft = it },
-                modifier = Modifier.weight(1f),
-                enabled = enabled,
-                placeholder = {
-                    Text(
-                        if (enabled) "发送消息，@成员名 指定交接…" else "群组已暂停，恢复后可发送",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                maxLines = 4,
-            )
-            IconButton(
-                onClick = {
-                    if (running) {
-                        onStop()
-                    } else if (enabled && draft.isNotBlank()) {
-                        onSend(draft)
-                        draft = ""
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+            // One tap inserts the exact mention the router matches on, so the user
+            // never has to remember or mistype a member name.
+            if (enabled && !running && memberNames.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    memberNames.forEach { name ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onDraftChange(appendMention(draft, name)) },
+                            label = { Text("@${name.take(14)}") },
+                        )
                     }
-                },
-                enabled = running || (enabled && draft.isNotBlank()),
-                modifier = Modifier.size(48.dp),
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
             ) {
-                if (running) {
-                    Icon(Icons.Filled.Stop, contentDescription = "停止本轮", tint = MaterialTheme.colorScheme.error)
-                } else {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "发送",
-                        tint = if (enabled && draft.isNotBlank()) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { if (it.length <= AgentGroupChatViewModel.MAX_MESSAGE_INPUT) onDraftChange(it) },
+                    modifier = Modifier.weight(1f),
+                    enabled = enabled,
+                    placeholder = {
+                        Text(
+                            when {
+                                !enabled -> "群组已暂停，恢复后可发送"
+                                running -> "群成员正在回复…"
+                                else -> "发送消息，@成员名 指定交接…"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    maxLines = 4,
+                )
+                IconButton(
+                    onClick = {
+                        if (running) {
+                            onStop()
+                        } else if (enabled && draft.isNotBlank()) {
+                            onSend(draft)
+                        }
+                    },
+                    enabled = running || (enabled && draft.isNotBlank()),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    if (running) {
+                        Icon(Icons.Filled.Stop, contentDescription = "停止本轮", tint = MaterialTheme.colorScheme.error)
+                    } else {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "发送",
+                            tint = if (enabled && draft.isNotBlank()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+private fun appendMention(draft: String, name: String): String {
+    val separator = if (draft.isEmpty() || draft.endsWith(" ")) "" else " "
+    return (draft + separator + "@" + name + " ").take(AgentGroupChatViewModel.MAX_MESSAGE_INPUT)
 }
 
 private fun parseTokenLimit(text: String): Pair<Long?, Boolean> {
@@ -809,7 +896,7 @@ private fun GroupTaskBoardDialog(
                     ) { Text("添加") }
                 }
                 Text(
-                    "任务 ${group.tasks.size}/${AgentGroupLimits.MAX_TASKS}",
+                    "任务 ${group.tasks.size}/${AgentGroupLimits.MAX_TASKS} · 点击任务切换 待办 → 进行中 → 已完成",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -844,12 +931,12 @@ private fun GroupTaskBoardDialog(
                                         color = color,
                                     )
                                 }
-                                IconButton(onClick = { onRemove(task.id) }, modifier = Modifier.size(34.dp)) {
+                                IconButton(onClick = { onRemove(task.id) }, modifier = Modifier.size(44.dp)) {
                                     Icon(
                                         Icons.Filled.Close,
                                         contentDescription = "删除任务",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }

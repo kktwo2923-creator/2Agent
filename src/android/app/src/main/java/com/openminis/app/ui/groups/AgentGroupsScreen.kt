@@ -3,6 +3,7 @@ package com.openminis.app.ui.groups
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -38,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -51,6 +54,7 @@ import com.openminis.app.agent.groups.GroupRoutingMode
 import com.openminis.app.agent.groups.GroupStatus
 import com.openminis.app.agent.groups.GroupTemplate
 import com.openminis.app.data.model.SubAgentDefinition
+import com.openminis.app.ui.components.SectionDesign
 import com.openminis.app.ui.settings.SettingsScaffold
 import java.util.Locale
 
@@ -114,6 +118,15 @@ fun AgentGroupsScreen(
             }
         }
 
+        if (state.loading && state.groups.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
+        }
+
         if (state.groups.isEmpty() && !state.loading) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 48.dp),
@@ -128,10 +141,12 @@ fun AgentGroupsScreen(
                 )
                 Text("还没有群组", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "点右下角 +，让 2–6 个子代理组成一个群：共享群目标、备忘录、任务看板与对话，按 @ 交接或圆桌/主持人模式协作。",
+                    "让 2–6 个子代理组成一个群：共享群目标、备忘录、任务看板与对话，按 @ 交接或圆桌/主持人模式协作。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
+                TextButton(onClick = { showCreate = true }) { Text("新建群组") }
             }
         }
 
@@ -203,11 +218,11 @@ private fun GroupCard(
         budget.totalTokens?.let { append(" · 预算 ${formatGroupTokens(it)}") }
     }
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(14.dp),
+        color = SectionDesign.cardColor(),
+        shape = SectionDesign.CardShape,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = SectionDesign.ScreenHorizontalPadding, vertical = 4.dp)
             .clickable(onClick = onClick),
     ) {
         Column(
@@ -234,7 +249,7 @@ private fun GroupCard(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(44.dp)) {
                     Icon(
                         Icons.Outlined.Delete,
                         contentDescription = "删除群组",
