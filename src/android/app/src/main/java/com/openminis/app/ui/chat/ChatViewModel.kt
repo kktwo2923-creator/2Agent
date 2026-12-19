@@ -721,6 +721,15 @@ class ChatViewModel(
         internal val AUTO_RETRY_DELAYS_SEC = intArrayOf(1, 2, 4)
 
         /**
+         * Reconnect ladder for interruption-class failures (the response stream
+         * dropped after the request went out). Unlike a definite HTTP error, a
+         * dropped stream is usually a transient network path failure, so it keeps
+         * reconnecting for much longer than the normal 1s→2s→4s ladder before the
+         * user-visible "已停止自动重发" pause. Backoff is capped at 10s.
+         */
+        internal val INTERRUPTION_RETRY_DELAYS_SEC = intArrayOf(1, 2, 4, 8, 10, 10, 10, 10, 10, 10, 10, 10)
+
+        /**
          * [PAR-261111-04] What memory_write answers while /memory is off. Off
          * means memory is neither read nor written in this chat (no GLOBAL.md
          * or memory prompt, no memory tools), not "writes off, reads on".
@@ -763,6 +772,38 @@ class ChatViewModel(
                 return error.httpStatus == null || error.httpStatus in 500..599
             }
             return error is com.openminis.app.provider.openai.StreamDeliveryUnknown
+        }
+
+        /**
+         * The request was delivered but the response stream broke before it
+         * completed (or timed out mid-stream). These are the failures that used
+         * to surface as "回复中断，请求可能已送达，已停止自动重发。请确认后手动继续。"
+         * They get the longer [INTERRUPTION_RETRY_DELAYS_SEC] reconnect ladder and
+         * must never be confused with an auth/TLS/rejection error.
+         */
+        internal fun isInterruptionClassFailure(
+            error: Throwable,
+            recovery: RecoveryContext? = null,
+        ): Boolean {
+            if (recovery?.manualReason == RecoveryContext.SECURITY) return false
+            val reason = recovery?.manualReason
+            if (reason == RecoveryContext.INTERRUPTED || reason == RecoveryContext.UNKNOWN || reason == RecoveryContext.TIMEOUT) {
+                return true
+            }
+            if (error is com.openminis.app.provider.openai.StreamDeliveryUnknown) return true
+            if (error is com.openminis.app.data.model.LLMError.ProviderError && error.httpStatus == null) {
+                val detail = error.detail
+                return detail == RecoveryContext.INTERRUPTED ||
+                    detail == RecoveryContext.UNKNOWN ||
+                    detail == RecoveryContext.TIMEOUT
+            }
+            return false
+        }
+
+        /** Wait before the [attempt] (0-based) reconnect of a dropped stream. */
+        internal fun interruptionRetryDelaySec(attempt: Int): Int {
+            val index = attempt.coerceIn(0, INTERRUPTION_RETRY_DELAYS_SEC.lastIndex)
+            return INTERRUPTION_RETRY_DELAYS_SEC[index]
         }
 
         /**
@@ -14481,24 +14522,29 @@ class ChatViewModel(
                     // Task/goal turns reconnect through the same bounded ladder as
                     // normal turns (including host-resumed goal continuations):
                     // task mode used to pause on the very first dropped stream.
+                    // Dropped/uncertain streams keep reconnecting on the longer
+                    // interruption ladder instead of surfacing "已停止自动重发"
+                    // after only three tries. Definite errors stay on the short ladder.
+                    val interruptionClass = isInterruptionClassFailure(actual, recovery)
+                    val retryLadder = if (interruptionClass) INTERRUPTION_RETRY_DELAYS_SEC else AUTO_RETRY_DELAYS_SEC
                     val autoRetryProvider = managedInterruption && interactive && !isHelper &&
                         recoveryOptions.retry &&
-                        retryAttempt < AUTO_RETRY_DELAYS_SEC.size &&
+                        retryAttempt < retryLadder.size &&
                         isAutoRetryableFailure(actual, recovery)
                     if (autoRetryProvider) {
                         val retryNumber = retryAttempt + 1
-                        val delaySec = autoRetryDelaySec(retryAttempt, actual)
+                        val delaySec = if (interruptionClass) interruptionRetryDelaySec(retryAttempt) else autoRetryDelaySec(retryAttempt, actual)
                         val errDesc = actual.message ?: actual.javaClass.simpleName
                         retryAttempt = retryNumber
                         if (retryCause == null) retryCause = actual as? com.openminis.app.data.model.LLMError
-                        AppLogger.warning(TAG_STREAM, "[AutoRetry] managed failure on ${currentProvider.model.displayName}, retry $retryNumber/${AUTO_RETRY_DELAYS_SEC.size} in ${delaySec}s: $errDesc")
+                        AppLogger.warning(TAG_STREAM, "[AutoRetry] managed failure on ${currentProvider.model.displayName}, retry $retryNumber/${retryLadder.size} in ${delaySec}s: $errDesc")
                         withContext(Dispatchers.Main) {
                             _autoRetryAttempt.value = retryNumber
-                            _autoRetryMax.value = AUTO_RETRY_DELAYS_SEC.size
+                            _autoRetryMax.value = retryLadder.size
                             _retryLog.value = RetryLog.append(
                                 _retryLog.value,
                                 attempt = retryNumber,
-                                maxAttempts = AUTO_RETRY_DELAYS_SEC.size,
+                                maxAttempts = retryLadder.size,
                                 atMs = System.currentTimeMillis(),
                                 error = errDesc,
                                 model = currentProvider.model.displayName,
