@@ -156,6 +156,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
@@ -702,6 +703,10 @@ fun SessionListScreen(
     onRootfsClick: () -> Unit = {},
     // [T-android-scheduled-tasks-design] Entry to the scheduled-tasks list.
     onScheduledTasksClick: () -> Unit = {},
+    /** Home › 群组: open the group manager (templates / create / delete). */
+    onAgentGroupsClick: () -> Unit = {},
+    /** Home › 群组: open one group room. */
+    onOpenAgentGroup: (String) -> Unit = {},
     /**
      * [FEAT-261126-02] Long-press > Schedule > <mode>: open the new-task editor
      * for that chat in that mode. Null hides the Schedule submenu.
@@ -801,6 +806,12 @@ fun SessionListScreen(
     val configLoaded by providerRepository.configLoaded.collectAsState()
     val scope = rememberCoroutineScope()
     val isDark = ChatColors.isDark
+    // Home tabs: conversations (default) and Agent Groups. Kept here so the
+    // tab survives list recomposition while a room is pushed on the outer host.
+    var homeTab by rememberSaveable { mutableStateOf(0) }
+    // Selection mode belongs to the conversation list; never leave a selection
+    // toolbar hidden behind the group tab.
+    LaunchedEffect(isSelecting) { if (isSelecting) homeTab = 0 }
 
     // [T-android-search-focus-sticky] When the user opens search but types
     // nothing (or only whitespace) and then navigates into a chat, the
@@ -1312,6 +1323,22 @@ fun SessionListScreen(
                             )
                             // [FEAT-261021-07] Tailscale / proxy state; nothing when neither is set up.
                             NetworkStatusBadges(onOpen = onNetworkPageClick)
+                            Row(
+                                modifier = Modifier.padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                listOf("对话", "群组").forEachIndexed { index, label ->
+                                    androidx.compose.material3.TextButton(onClick = { homeTab = index }) {
+                                        Text(
+                                            label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (homeTab == index) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (homeTab == index) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 },
@@ -2089,6 +2116,15 @@ fun SessionListScreen(
                         viewModel.isSearchActive.value = false
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+            // The group tab is drawn over the conversation list and its FABs, so
+            // groups are visible on the home screen instead of only in Settings.
+            if (homeTab == 1) {
+                com.openminis.app.ui.groups.AgentGroupsHomePane(
+                    onOpen = onOpenAgentGroup,
+                    onManage = onAgentGroupsClick,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }

@@ -1185,6 +1185,8 @@ fun ChatSplitScaffoldRoute(
                     onTerminalClick = { navController.safeNavigate(Routes.terminal()) },
                     onRootfsClick = { navController.safeNavigate(Routes.ROOTFS_MANAGEMENT) },
                     onScheduledTasksClick = { navController.safeNavigate(Routes.SCHEDULED_TASKS) },
+                    onAgentGroupsClick = { navController.safeNavigate(Routes.AGENT_GROUPS) },
+                    onOpenAgentGroup = { id -> navController.safeNavigate(Routes.agentGroupChat(id)) },
                     // [FEAT-261126-02] Long-press > Schedule > <mode>: a new task for that chat.
                     onScheduleSession = { sessionId, kind ->
                         navController.safeNavigate(Routes.scheduledTaskNew(kind, sessionId))

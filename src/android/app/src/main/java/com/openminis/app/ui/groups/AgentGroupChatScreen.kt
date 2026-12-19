@@ -469,7 +469,7 @@ private fun nextAvatar(current: String): String {
 
 /** Grok-Bot style seat avatar: an emoji when the user picked one, else generated initials. */
 @Composable
-private fun GroupAvatar(member: GroupMember?, name: String, size: Dp) {
+internal fun GroupAvatar(member: GroupMember?, name: String, size: Dp) {
     val avatar = member?.avatar.orEmpty()
     Box(
         modifier = Modifier.size(size).clip(CircleShape).background(avatarColor(member?.agentId ?: name)),
