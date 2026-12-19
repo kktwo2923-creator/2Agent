@@ -180,6 +180,19 @@ object AgentGroupCodec {
         )
     }
 
+    /**
+     * One message encoded as a single JSON object line for the append-only
+     * transcript log. `JSONObject.toString` escapes newlines inside strings, so
+     * the result is always one physical line.
+     */
+    fun encodeMessageLine(message: GroupMessage): String = encodeMessage(message).toString()
+
+    fun decodeMessageLine(line: String): GroupMessage? = try {
+        decodeMessage(JSONObject(line))
+    } catch (_: Exception) {
+        null
+    }
+
     private fun encodeMessage(message: GroupMessage): JSONObject = JSONObject()
         .put("id", message.id)
         .put("round", message.round)

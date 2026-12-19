@@ -28,6 +28,7 @@ fun interface GroupMemberRunner {
         groupId: String,
         speakerId: String,
         memberName: String,
+        systemPrompt: String,
         prompt: String,
         onDelta: (String) -> Unit,
     ): GroupMemberReply
@@ -118,6 +119,11 @@ class AgentGroupOrchestrator(
         )
         store.appendMessage(groupId, userMessage)
         onEvent(GroupTurnEvent.MessageAdded(userMessage))
+        // Local append-only view of the conversation for this turn, so building each
+        // speaker prompt does not copy the whole transcript from the store again.
+        val transcript = ArrayList<GroupMessage>(existing.size + 8)
+        transcript.addAll(existing)
+        transcript.add(userMessage)
 
         var state = AgentGroupEngine.startTurn(group, roster, userMessage.text, day, month, round)
         if (state.stoppedReason != null) {
@@ -145,18 +151,18 @@ class AgentGroupOrchestrator(
                 break
             }
             val speakerName = roster[speakerId]?.trim()?.takeIf { it.isNotEmpty() } ?: speakerId
-            val prompt = AgentGroupEngine.speakerPrompt(
+            val prompts = AgentGroupEngine.speakerPrompts(
                 group = group,
                 roster = roster,
                 speakerId = speakerId,
                 state = state,
-                transcript = store.messages(groupId),
+                transcript = transcript,
             )
             onEvent(GroupTurnEvent.SpeakerStarted(state.round, speakerId, speakerName))
 
             val reply = try {
                 withTimeout(callTimeoutMs) {
-                    runner.run(groupId, speakerId, speakerName, prompt) { delta ->
+                    runner.run(groupId, speakerId, speakerName, prompts.system, prompts.user) { delta ->
                         if (delta.isNotEmpty()) {
                             onEvent(GroupTurnEvent.SpeakerDelta(speakerId, delta))
                         }
@@ -208,6 +214,7 @@ class AgentGroupOrchestrator(
                 createdAt = now(),
             )
             store.appendMessage(groupId, message)
+            transcript.add(message)
             onEvent(GroupTurnEvent.MessageAdded(message))
 
             state = AgentGroupEngine.afterReply(group, roster, state, speakerId, replyText, day, month)

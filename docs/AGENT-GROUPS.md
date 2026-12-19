@@ -4,7 +4,7 @@
 
 目标：在 2Agent 的 Android 单机架构里加入「Agent 群组」——多个已有子代理像群聊成员一样共同推进一个目标，而不是传统父代理调用一次性子代理任务。参考 `dsh-grok-bot` 群聊层的产品形态，基础设施保持在宿主侧、可离线运行、可单测。
 
-当前状态：**第一版端到端可用**（模型调用 + 持久化 + 群聊界面 + 设置入口），并已完成第二轮复核优化。
+当前状态：**第一版端到端可用**（模型调用 + 持久化 + 群聊界面 + 设置入口），已完成第二轮复核与第三轮性能/流式优化。
 
 ## 与现有子代理的区别
 
@@ -52,19 +52,19 @@
 - `AgentGroupEngine.kt`：
   - `parseMentions`：最长名称优先、大小写不敏感、含空格名称、中文标点边界、忽略邮箱；`@everyone/@all`。
   - 四种路由：`MENTION` / `ROUND_ROBIN` / `PANEL` / `MODERATED`（主持人开场→专家→收口）。
-  - 交接上限、预算闸门、任务看板、提示词构建（目标 / 备忘录 / 看板 / 最近 12,000 字符对话）、搜索与 Markdown 导出。
+  - 交接上限、预算闸门、任务看板、提示词构建（目标 / 备忘录 / 成员名单等稳定内容在 `SpeakerPrompts.system`，看板 / 轮次 / 最近 12,000 字符对话 / 本轮要求动态放在 `user`；`speakerPrompt` 仍返回拼接结果）、搜索与 Markdown 导出。
   - `chargeUsage` 同时记录 USD 与 provider 上报的 token；跨日/跨月窗口重置；负值/NaN/∞ 不会退回额度。
 - `AgentGroupRules.kt`：创建/编辑群组的集中校验（名称、目标、备忘录、成员 2–6 且不重复、主持人必须入群、交接 0–6、预算清洗），以及无 usage 时的保守 token 估算（ASCII 4 字符≈1 token，非 ASCII 1 字符≈1 token）。
 - `AgentGroupCodec.kt`：版本化 JSON 编解码；旧版本没有 token 字段的群组/消息按 0 加载；损坏数据返回 `null`。
-- `AgentGroupStore.kt` / `AgentGroupFileStore.kt`：`filesDir/agent-groups/group-<id>.json` 与 `messages-<id>.json`；临时文件 + 原子重命名写入；非法 id 路径拒绝；损坏/异名/临时文件忽略；消息日志上限 2,000 条（丢最旧）。
-- `AgentGroupOrchestrator.kt`：一轮协作编排。写入用户消息 → `startTurn` → 对每个 `nextSpeaker` 调用 runner（流式回调 / 单次 180 秒超时 / 取消 / 异常收口）→ `chargeUsage` 保存 → 写入成员消息与 `@` 提及 → `afterReply` 直到队列空、预算停、错误、取消或单轮 24 次调用上限。同群并发发送用 `active` 集合拒绝；用户取消会持久化「本轮已中断」并清理运行状态。
-- `ProviderGroupMemberRunner.kt`：按子代理定义解析模型（固定 Model Group 优先 → 用户默认主组 → 任意可用条目），用稳定 UUID（`group:speaker`）作为 session id 保持会话头/提示缓存稳定，流式收集文本与 usage；没有 usage 帧时回退字符估算；每次最多 4,096 输出 token。
+- `AgentGroupStore.kt` / `AgentGroupFileStore.kt`：`filesDir/agent-groups/group-<id>.json` 与 `messages-<id>.json`。群元数据原子重命名写入；消息日志是追加式 NDJSON + 进程内缓存，单条追加 O(1)（不再每次重写整段数组），超过 2,000 + 200 水位才压缩回 2,000；兼容旧数组文件并在首次读取时迁移，旧文件损坏改名 `.corrupt`，截断尾行自动隔离恢复。非法 id/损坏/异名/临时文件忽略。
+- `AgentGroupOrchestrator.kt`：一轮协作编排。写入用户消息 → `startTurn` → 对每个 `nextSpeaker` 调用 runner（传入稳定 system + 动态 user prompt；流式回调 / 单次 180 秒超时 / 取消 / 异常收口）→ `chargeUsage` 保存 → 写入成员消息与 `@` 提及 → `afterReply` 直到队列空、预算停、错误、取消或单轮 24 次调用上限。回合内维护本地追加式 transcript 视图，避免每个发言人重复从存储复制整段历史。同群并发发送用 `active` 集合拒绝；用户取消会持久化「本轮已中断」并清理运行状态。
+- `ProviderGroupMemberRunner.kt`：按子代理定义解析模型（固定 Model Group 优先 → 用户默认主组 → 任意可用条目），用稳定 UUID（`group:speaker`）作为 session id 保持会话头/提示缓存稳定；system 只放该成员跨轮稳定的身份/职责/目标/备忘录/名册与 instructions，跨轮缓存命中更高；流式收集文本与 usage；没有 usage 帧时回退字符估算；每次最多 4,096 输出 token。
 
 ### Android 界面与调度（`src/main/java/com/openminis/app/ui/groups/`）
 
 - `AgentGroupsViewModel.kt`：群组列表加载/刷新、从模板创建（校验失败把错误回传对话框）、删除。
 - `AgentGroupsScreen.kt`：设置 › Agent 群组 列表；模板创建对话框（模板 / 名称 / 目标 / 备忘录 / 路由 / 2–6 成员 / 主持人）；空状态与删除确认。
-- `AgentGroupChatViewModel.kt`：房间加载、发送/停止/暂停（先 `cancelAndJoin` 等当前回合落盘再保存 PAUSED，避免状态竞争）、旋转屏幕时保留进行中的流式状态、编辑设置、任务看板增删/循环状态、导出 Markdown。
+- `AgentGroupChatViewModel.kt`：房间加载、发送/停止/暂停（先 `cancelAndJoin` 等当前回合落盘再保存 PAUSED，避免状态竞争）、旋转屏幕时保留进行中的流式状态、编辑设置、任务看板增删/循环状态、导出 Markdown；流式增量按 60ms / 240 字符合并发布，避免每个 token 触发整屏重组，并在成员消息落库时清掉流式气泡避免重复。
 - `AgentGroupChatScreen.kt`：群聊房间：顶栏（暂停/恢复、任务看板、设置）、目标/用量/成员摘要条、用户与成员气泡（发言人、职责、模型、token）、系统提示、流式气泡、输入栏（运行中显示停止按钮）；群组设置对话框（名称/目标/备忘录/路由/交接滑块/token 预算/成员/主持人，保存错误就地显示）；任务看板对话框（点击循环 待办→进行中→已完成、删除、上限 50 禁用添加）。
 - 导航：`Routes.AGENT_GROUPS` / `Routes.AGENT_GROUP_CHAT`；设置首页 Agent Runtime 区新增「Agent 群组」行；平板分栏中群组页面按全宽页面处理。
 
@@ -103,11 +103,18 @@
 8. **任务看板越界**：看板显示 `n/50`，达到上限禁用添加，避免先提交再报错。
 9. **界面图标重复**：设置页 Agent 群组行改用 Forum 图标，与子代理行的 Groups 区分。
 
+## 第三轮：性能与流式体验优化
+
+1. **消息日志追加式存储**：原先 `appendMessage` 每次读取并重新编码整段 JSON 数组，房间越满越慢（O(n) 写放大）；现在 NDJSON 逐行追加 + 内存缓存 + 水位压缩（每约 200 条才做一次 O(n) 压缩），单条追加 O(1)。保留旧数组格式自动迁移，截断尾行恢复与损坏行跳过均有测试。
+2. **提示词拆分稳定前缀**：`speakerPrompts` 将成员身份、职责、群目标、备忘录、成员名册划为跨轮稳定的 `system`，把任务看板、轮次、最近对话和本轮要求留在 `user`；配合稳定 session id 提高 provider 前缀缓存命中，同时每轮组合重算量更小。
+3. **回合内 transcript 本地视图**：编排器不再每个发言人从存储重新取整段消息，而用回合内列表增量维护，减少重复复制并保证本轮看到自己刚写入的回复。
+4. **流式增量合并**：ViewModel 对 delta 做 60ms / 240 字符合并后发布，高频流式输出时大幅降低 Compose 状态更新与重组次数；成员消息到达时清空流式气泡消除重复渲染。
+
 ## 验证
 
 ```
 # 纯 Kotlin 核心（kotlinc 2.1.0 + JUnit 4.13.2 + org.json + coroutines-core 1.9.0）
-AgentGroupEngineTest + AgentGroupOrchestratorTest + AgentGroupFileStoreTest: 34 tests, OK
+AgentGroupEngineTest + AgentGroupOrchestratorTest + AgentGroupFileStoreTest: 39 tests, OK
 
 # 仓库既有测试
 node tools/bridge.test.mjs                                -> 6 pass / 0 fail
@@ -115,7 +122,7 @@ python3 tools/runtime.test.py                             -> 15 tests OK
 python3 src/shared/usage/check_vectors.py ...             -> 44 / 44
 ```
 
-覆盖：@ 解析、四种路由、交接上限、主持人收口、USD/token 预算窗口与止损、任务看板增删改、提示词与历史截断、导出/搜索、模板、规则校验、编解码兼容、原子文件存储与损坏文件容错、编排流式事件/用量/预算/异常/超时/空回复/暂停/并发拒绝/取消。
+覆盖：@ 解析、四种路由、交接上限、主持人收口、USD/token 预算窗口与止损、任务看板增删改、提示词拆分/稳定前缀与历史截断、导出/搜索、模板、规则校验与 token 估算、编解码兼容、追加式 NDJSON 日志/旧数组迁移/截断尾行恢复/水位压缩/缓存失效/损坏文件容错、编排流式事件/用量/预算/异常/超时/空回复/暂停/并发拒绝/取消。
 
 **本机未执行**：Android SDK 缺失，未运行 Gradle 编译与 `:app:testDebugUnitTest`（含 `SettingsSplitTest`、Robolectric 测试与新界面编译）；需在 Android 构建环境执行一次完整构建与群聊实机验证。
 

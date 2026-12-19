@@ -88,6 +88,112 @@ class AgentGroupFileStoreTest {
         }
     }
 
+    @Test fun ndjsonLogAppendsIncrementallySurvivesReopenAndRecoversPartialTail() {
+        val dir = tempDir()
+        try {
+            val store = AgentGroupFileStore(dir)
+            val group = sampleGroup("log")
+            store.save(group)
+            val first = GroupMessage(round = 1, role = GroupMessage.ROLE_USER, text = "第一行\n带换行")
+            val second = GroupMessage(round = 1, role = GroupMessage.ROLE_AGENT, speakerId = "a", speakerName = "主持", text = "第二行")
+            store.appendMessage(group.id, first)
+            store.appendMessage(group.id, second)
+
+            // Disk format: one JSON object per line (no array wrapper).
+            val lines = File(dir, "messages-log.json").readLines().filter { it.isNotBlank() }
+            assertEquals(2, lines.size)
+            assertTrue(lines[0].startsWith("{"))
+
+            // Simulate a process restart: a fresh store reads the same two messages.
+            assertEquals(listOf(first, second), AgentGroupFileStore(dir).messages(group.id))
+
+            // A kill mid-append can leave a partial final line without newline.
+            val file = File(dir, "messages-log.json")
+            file.appendText("{\"id\":\"cut")
+            val restart = AgentGroupFileStore(dir)
+            assertEquals(listOf(first, second), restart.messages(group.id))
+
+            // The next append must start on a new line and stay readable after another reopen.
+            val third = GroupMessage(round = 2, role = GroupMessage.ROLE_USER, text = "第三行")
+            restart.appendMessage(group.id, third)
+            val reopened = AgentGroupFileStore(dir).messages(group.id)
+            assertEquals(listOf(first, second, third), reopened)
+            assertTrue(reopened.none { it.role == GroupMessage.ROLE_SYSTEM })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun legacyArrayTranscriptIsMigratedToAppendOnlyLines() {
+        val dir = tempDir()
+        try {
+            val group = sampleGroup("legacy")
+            val legacy = listOf(
+                GroupMessage(round = 1, role = GroupMessage.ROLE_USER, text = "旧消息一"),
+                GroupMessage(round = 1, role = GroupMessage.ROLE_AGENT, speakerId = "a", speakerName = "主持", text = "旧消息二"),
+            )
+            dir.mkdirs()
+            File(dir, "messages-legacy.json").writeText(AgentGroupCodec.encodeMessages(legacy))
+            val store = AgentGroupFileStore(dir)
+            assertEquals(legacy, store.messages(group.id))
+
+            // Migration rewrote the file as NDJSON so appending does not rewrite everything.
+            val lines = File(dir, "messages-legacy.json").readLines().filter { it.isNotBlank() }
+            assertEquals(2, lines.size)
+            assertTrue(lines.all { it.startsWith("{") })
+
+            val appended = GroupMessage(round = 2, role = GroupMessage.ROLE_USER, text = "新消息")
+            store.appendMessage(group.id, appended)
+            assertEquals(legacy + appended, AgentGroupFileStore(dir).messages(group.id))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun messagesCacheIsInvalidatedOnDeleteAndReplace() {
+        val dir = tempDir()
+        try {
+            val store = AgentGroupFileStore(dir)
+            val group = sampleGroup("cache")
+            store.save(group)
+            val one = GroupMessage(round = 1, role = GroupMessage.ROLE_USER, text = "1")
+            store.appendMessage(group.id, one)
+            assertEquals(listOf(one), store.messages(group.id))
+            val two = GroupMessage(round = 1, role = GroupMessage.ROLE_USER, text = "2")
+            store.replaceMessages(group.id, listOf(two))
+            assertEquals(listOf(two), store.messages(group.id))
+            store.delete(group.id)
+            assertTrue(store.messages(group.id).isEmpty())
+            assertTrue(File(dir, "messages-cache.json").exists().not())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun appendCompactsOnlyAtTheWatermark() {
+        val dir = tempDir()
+        try {
+            val store = AgentGroupFileStore(dir)
+            val group = sampleGroup("trim")
+            store.save(group)
+            val file = File(dir, "messages-trim.json")
+            val total = AgentGroupFileStore.MAX_MESSAGES + AgentGroupFileStore.TRIM_HEADROOM + 5
+            repeat(total) { i ->
+                store.appendMessage(group.id, GroupMessage(round = 1, role = GroupMessage.ROLE_USER, text = "m$i"))
+            }
+            val kept = store.messages(group.id)
+            assertEquals(AgentGroupFileStore.MAX_MESSAGES, kept.size)
+            assertEquals("m${total - 1}", kept.last().text)
+            assertEquals("m${total - AgentGroupFileStore.MAX_MESSAGES}", kept.first().text)
+            // Compaction rewrote the log back down to the cap instead of growing forever.
+            val lines = file.readLines().count { it.isNotBlank() }
+            assertTrue(lines <= AgentGroupFileStore.MAX_MESSAGES + AgentGroupFileStore.TRIM_HEADROOM + 1)
+            assertEquals(kept, AgentGroupFileStore(dir).messages(group.id))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun ignoresCorruptForeignAndUnsafeFiles() {
         val dir = tempDir()
         try {

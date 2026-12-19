@@ -33,6 +33,7 @@ class ProviderGroupMemberRunner(
         groupId: String,
         speakerId: String,
         memberName: String,
+        systemPrompt: String,
         prompt: String,
         onDelta: (String) -> Unit,
     ): GroupMemberReply {
@@ -55,10 +56,14 @@ class ProviderGroupMemberRunner(
             overrides = entry.overrides,
         )
 
-        val systemPrompt = buildString {
-            appendLine("你是多 Agent 群组中的成员「$memberName」。只以该成员身份回答问题，用用户的语言简洁作答；不确定的事实明确标注不确定。")
+        // The orchestrator splits the prompt: [systemPrompt] is stable for this member
+        // across rounds (cache-friendly prefix), while the transcript/task board arrive
+        // as the user message. The sub-agent's own instructions ride on the stable half.
+        val fullSystemPrompt = buildString {
+            append(systemPrompt.trim())
             val instructions = def.instructions.trim()
             if (instructions.isNotEmpty()) {
+                appendLine()
                 appendLine()
                 append("--- Sub agent instructions (set by the user) ---\n")
                 append(instructions)
@@ -71,7 +76,7 @@ class ProviderGroupMemberRunner(
         var usage: LLMUsage? = null
         provider.streamMessage(
             messages = listOf(LLMMessage(role = LLMMessage.Role.USER, content = prompt)),
-            systemPrompt = systemPrompt,
+            systemPrompt = fullSystemPrompt,
             maxTokens = maxTokens,
             temperature = null,
             thinkingLevel = ThinkingLevel.OFF,
@@ -95,7 +100,7 @@ class ProviderGroupMemberRunner(
         // Some relays close a stream without a usage frame; fall back to a conservative
         // estimate so token budgets and per-message counts cannot silently stay at zero.
         val totalTokens = reportedTokens.takeIf { it > 0 } ?: (
-            AgentGroupRules.estimateTokens(systemPrompt) +
+            AgentGroupRules.estimateTokens(fullSystemPrompt) +
                 AgentGroupRules.estimateTokens(prompt) +
                 AgentGroupRules.estimateTokens(text)
             ).coerceAtLeast(1)

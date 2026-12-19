@@ -279,6 +279,36 @@ class AgentGroupEngineTest {
         assertTrue(specialist.contains("主持人"))
     }
 
+    @Test fun speakerPromptsSplitStableSystemFromDynamicUser() {
+        val g = group()
+        val first = AgentGroupEngine.speakerPrompts(
+            g, roster, "a", GroupTurnState(round = 1, pending = listOf("a")), emptyList(),
+        )
+        val second = AgentGroupEngine.speakerPrompts(
+            g, roster, "a", GroupTurnState(round = 2, pending = listOf("a"), handoffs = 1),
+            listOf(GroupMessage(role = GroupMessage.ROLE_USER, text = "新消息")),
+        )
+        assertEquals(first.system, second.system)
+        assertTrue(first.system.contains("发布评审群"))
+        assertTrue(first.system.contains("回答控制在 200 字内"))
+        assertTrue(first.system.contains("可 @ 的其他成员"))
+        assertFalse(first.user.contains("发布评审群"))
+        assertTrue(second.user.contains("新消息"))
+        assertTrue(second.user.contains("第 2 轮"))
+        assertTrue(second.user.contains("剩余 @ 交接次数：1"))
+
+        val changedGoal = AgentGroupEngine.speakerPrompts(
+            g.copy(goal = "换目标"), roster, "a", GroupTurnState(pending = listOf("a")), emptyList(),
+        )
+        assertTrue(changedGoal.system.contains("换目标"))
+        assertFalse(first.system == changedGoal.system)
+
+        val combined = AgentGroupEngine.speakerPrompt(g, roster, "a", GroupTurnState(pending = listOf("a")), emptyList())
+        assertTrue(combined.startsWith(first.system))
+        assertTrue(combined.contains("[任务看板]"))
+        assertTrue(combined.contains("[共同对话（最近内容）]"))
+    }
+
     @Test fun exportAndSearchIncludeBoardAndSkipSystemNotes() {
         var g = group()
         val task = GroupTask(title = "补发布说明")

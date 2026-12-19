@@ -109,24 +109,58 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         turnJob = viewModelScope.launch(Dispatchers.IO) {
+            // Coalesce fast stream deltas: publishing every token churns the whole chat
+            // screen's Compose state; 60ms / 240 chars keeps streaming smooth.
+            val pendingDelta = StringBuilder()
+            var lastFlushNs = 0L
+            fun flushDelta(speakerId: String) {
+                if (pendingDelta.isEmpty()) return
+                val chunk = pendingDelta.toString()
+                pendingDelta.setLength(0)
+                lastFlushNs = System.nanoTime()
+                _state.update { s ->
+                    if (s.streamingSpeakerId == speakerId) s.copy(streamingText = s.streamingText + chunk) else s
+                }
+            }
             try {
                 val result = orchestrator.sendUserMessage(groupId, text, rosterNames) { event ->
                     when (event) {
-                        is GroupTurnEvent.MessageAdded -> _state.update { s ->
-                            if (s.messages.any { it.id == event.message.id }) s
-                            else s.copy(messages = s.messages + event.message)
+                        is GroupTurnEvent.MessageAdded -> {
+                            pendingDelta.setLength(0)
+                            _state.update { s ->
+                                val messages = if (s.messages.any { it.id == event.message.id }) s.messages
+                                else s.messages + event.message
+                                if (event.message.role == GroupMessage.ROLE_AGENT &&
+                                    event.message.speakerId == s.streamingSpeakerId
+                                ) {
+                                    s.copy(
+                                        messages = messages,
+                                        streamingSpeakerId = null,
+                                        streamingSpeakerName = "",
+                                        streamingText = "",
+                                    )
+                                } else {
+                                    s.copy(messages = messages)
+                                }
+                            }
                         }
-                        is GroupTurnEvent.SpeakerStarted -> _state.update { s ->
-                            s.copy(
-                                streamingSpeakerId = event.speakerId,
-                                streamingSpeakerName = event.speakerName,
-                                streamingText = "",
-                            )
+                        is GroupTurnEvent.SpeakerStarted -> {
+                            pendingDelta.setLength(0)
+                            lastFlushNs = 0L
+                            _state.update { s ->
+                                s.copy(
+                                    streamingSpeakerId = event.speakerId,
+                                    streamingSpeakerName = event.speakerName,
+                                    streamingText = "",
+                                )
+                            }
                         }
-                        is GroupTurnEvent.SpeakerDelta -> _state.update { s ->
-                            if (s.streamingSpeakerId == event.speakerId) {
-                                s.copy(streamingText = s.streamingText + event.delta)
-                            } else s
+                        is GroupTurnEvent.SpeakerDelta -> {
+                            pendingDelta.append(event.delta)
+                            val now = System.nanoTime()
+                            if (pendingDelta.length >= 240 || now - lastFlushNs >= DELTA_FLUSH_INTERVAL_NS) {
+                                flushDelta(event.speakerId)
+                            }
                         }
                     }
                 }
@@ -326,5 +360,6 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val MAX_MESSAGE_INPUT = AgentGroupLimits.MESSAGE_MAX
+        private const val DELTA_FLUSH_INTERVAL_NS = 60_000_000L
     }
 }

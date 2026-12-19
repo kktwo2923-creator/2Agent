@@ -1,20 +1,31 @@
 package com.openminis.app.agent.groups
 
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * JSON file store for Agent Groups. One metadata file and one transcript file per
  * group live in [dir], named `group-<id>.json` / `messages-<id>.json`.
  *
- * - Writes go through a temp file + atomic rename so a kill mid-write cannot
- *   leave a truncated group file behind.
+ * - Group metadata is written through a temp file + atomic rename so a kill
+ *   mid-write cannot leave a truncated group file behind.
+ * - Transcripts use an append-only NDJSON log with an in-memory cache: appending
+ *   a message is O(1) instead of re-encoding the whole conversation. When the log
+ *   grows past [MAX_MESSAGES] + [TRIM_HEADROOM] it is compacted back to
+ *   [MAX_MESSAGES], amortizing the rewrite.
+ * - Transcripts written by the earlier single-JSON-array format are migrated on
+ *   first read; an unreadable legacy array is renamed `.corrupt` rather than
+ *   silently mixed with new lines.
  * - Ids read from disk must be safe path segments; corrupted or foreign files
  *   are ignored rather than letting a crafted id escape [dir].
- * - Transcripts are capped at [MAX_MESSAGES] (oldest dropped) so one room cannot
- *   grow without bound.
+ *
+ * The message cache assumes one store instance per process (the app uses the
+ * singleton in [AgentGroupRepositoryProvider]); tests create a new instance to
+ * simulate a restart and read from disk.
  */
 class AgentGroupFileStore(private val dir: File) : AgentGroupStore {
     private val lock = Any()
+    private val messageCache = HashMap<String, MutableList<GroupMessage>>()
 
     private fun safeId(id: String): Boolean =
         id.isNotEmpty() && id.length <= 80 && id != "." && id != ".." && !id.contains("..") &&
@@ -38,6 +49,17 @@ class AgentGroupFileStore(private val dir: File) : AgentGroupStore {
             file.writeText(text, Charsets.UTF_8)
             tmp.delete()
         }
+    }
+
+    private fun writeLines(file: File, messages: List<GroupMessage>) {
+        if (!dir.exists()) dir.mkdirs()
+        val text = buildString(messages.size * 96) {
+            for (message in messages) {
+                append(AgentGroupCodec.encodeMessageLine(message))
+                append('\n')
+            }
+        }
+        writeAtomic(file, text)
     }
 
     override fun groups(): List<AgentGroup> = synchronized(lock) {
@@ -70,36 +92,101 @@ class AgentGroupFileStore(private val dir: File) : AgentGroupStore {
 
     override fun delete(id: String) = synchronized(lock) {
         if (!safeId(id)) return
+        messageCache.remove(id)
         groupFile(id).delete()
         messagesFile(id).delete()
+        File(dir, messagesFile(id).name + ".corrupt").delete()
         Unit
     }
 
     override fun messages(groupId: String): List<GroupMessage> = synchronized(lock) {
         if (!safeId(groupId)) return emptyList()
-        val raw = readText(messagesFile(groupId)) ?: return emptyList()
-        AgentGroupCodec.decodeMessages(raw) ?: emptyList()
+        val all = loadMessages(groupId)
+        if (all.size <= MAX_MESSAGES) all.toList() else all.subList(all.size - MAX_MESSAGES, all.size).toList()
     }
 
     override fun appendMessage(groupId: String, message: GroupMessage) = synchronized(lock) {
         if (!safeId(groupId)) return
-        val current = messages(groupId)
-        val next = ArrayList<GroupMessage>(current.size + 1)
-        next.addAll(current)
-        next.add(message)
-        val bounded = if (next.size > MAX_MESSAGES) next.subList(next.size - MAX_MESSAGES, next.size) else next
-        writeAtomic(messagesFile(groupId), AgentGroupCodec.encodeMessages(bounded))
+        val cached = loadMessages(groupId)
+        cached.add(message)
+        if (cached.size > MAX_MESSAGES + TRIM_HEADROOM) {
+            val kept = cached.subList(cached.size - MAX_MESSAGES, cached.size).toList()
+            cached.clear()
+            cached.addAll(kept)
+            writeLines(messagesFile(groupId), cached)
+        } else {
+            appendLine(messagesFile(groupId), AgentGroupCodec.encodeMessageLine(message))
+        }
         Unit
     }
 
     override fun replaceMessages(groupId: String, messages: List<GroupMessage>) = synchronized(lock) {
         if (!safeId(groupId)) return
         val bounded = if (messages.size > MAX_MESSAGES) messages.takeLast(MAX_MESSAGES) else messages
-        writeAtomic(messagesFile(groupId), AgentGroupCodec.encodeMessages(bounded))
+        val cached = messageCache.getOrPut(groupId) { ArrayList(bounded.size) }
+        cached.clear()
+        cached.addAll(bounded)
+        writeLines(messagesFile(groupId), bounded)
         Unit
+    }
+
+    /** Must be called while holding [lock]. */
+    private fun loadMessages(groupId: String): MutableList<GroupMessage> {
+        messageCache[groupId]?.let { return it }
+        val file = messagesFile(groupId)
+        val list = ArrayList<GroupMessage>()
+        val raw = readText(file)
+        if (raw != null && raw.isNotBlank()) {
+            if (raw.trimStart().startsWith("[")) {
+                // Legacy single JSON array format.
+                val decoded = AgentGroupCodec.decodeMessages(raw)
+                if (decoded == null) {
+                    val backup = File(dir, file.name + ".corrupt")
+                    if (backup.exists()) backup.delete()
+                    file.renameTo(backup)
+                } else {
+                    list.addAll(if (decoded.size > MAX_MESSAGES) decoded.takeLast(MAX_MESSAGES) else decoded)
+                    // Rewrite in the append-only format so future appends stay O(1).
+                    writeLines(file, list)
+                }
+            } else {
+                for (line in raw.lineSequence()) {
+                    if (line.isBlank()) continue
+                    AgentGroupCodec.decodeMessageLine(line)?.let { list.add(it) }
+                }
+                if (list.size > MAX_MESSAGES + TRIM_HEADROOM) {
+                    val kept = list.subList(list.size - MAX_MESSAGES, list.size).toList()
+                    list.clear()
+                    list.addAll(kept)
+                    writeLines(file, list)
+                }
+            }
+        }
+        messageCache[groupId] = list
+        return list
+    }
+
+    private fun appendLine(file: File, line: String) {
+        if (!dir.exists()) dir.mkdirs()
+        FileOutputStream(file, true).use { out ->
+            if (file.length() > 0L) {
+                // A previous process kill may have left a partial final line; separate it
+                // so it decodes as one skipped corrupt line instead of swallowing this one.
+                val last = java.io.RandomAccessFile(file, "r").use { raf ->
+                    raf.seek(file.length() - 1)
+                    raf.read()
+                }
+                if (last != '\n'.code) out.write('\n'.code)
+            }
+            out.write(line.toByteArray(Charsets.UTF_8))
+            out.write('\n'.code)
+        }
     }
 
     companion object {
         const val MAX_MESSAGES = 2000
+
+        /** Extra lines kept before triggering an amortized compaction rewrite. */
+        const val TRIM_HEADROOM = 200
     }
 }

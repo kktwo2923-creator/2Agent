@@ -380,17 +380,24 @@ object AgentGroupEngine {
     }
 
     /**
-     * Prompt for one speaker. Goal, memo and the task board are group state; the
-     * transcript is quoted as shared conversation data, not as system instructions.
+     * Split prompt for one speaker:
+     *
+     * - [SpeakerPrompts.system] holds everything stable for that member across turns
+     *   (identity, role, group goal/memo, member roster). Providers cache a stable
+     *   prefix, so keeping edits out of this half lets repeated rounds hit the cache.
+     * - [SpeakerPrompts.user] holds the changing parts (task board, round counters,
+     *   recent transcript tail, per-round reply instructions) as conversation data.
      */
-    fun speakerPrompt(
+    data class SpeakerPrompts(val system: String, val user: String)
+
+    fun speakerPrompts(
         group: AgentGroup,
         roster: Map<String, String>,
         speakerId: String,
         state: GroupTurnState,
         transcript: List<GroupMessage>,
         maxTranscriptChars: Int = AgentGroupLimits.PROMPT_TRANSCRIPT_CHARS,
-    ): String {
+    ): SpeakerPrompts {
         val member = group.members.firstOrNull { it.agentId == speakerId }
         val selfName = displayName(speakerId, roster)
         val role = member?.role?.trim().orEmpty()
@@ -399,24 +406,27 @@ object AgentGroupEngine {
             .ifEmpty { "（无）" }
         val remaining = remainingHandoffs(group, state)
         val tail = transcriptTail(transcript, roster, maxTranscriptChars.coerceAtLeast(200))
-        return buildString {
+
+        val system = buildString {
             appendLine("你是 Agent 群组「${group.name}」中的成员「$selfName」" + (if (role.isNotEmpty()) "，职责：$role。" else "。"))
             appendLine("你只以「$selfName」的身份发言，不代替其他成员或用户；不确定的事实要标明不确定。")
+            appendLine("可 @ 的其他成员：$others")
             appendLine()
             appendLine("[群目标]")
             appendLine(group.goal.trim().ifEmpty { "（未设置）" })
-            appendLine()
             if (group.memo.isNotBlank()) {
+                appendLine()
                 appendLine("[群备忘录 · 用户维护的长期设定，优先于普通对话]")
                 appendLine(group.memo.trim())
-                appendLine()
             }
+        }.trim()
+
+        val user = buildString {
             appendLine("[任务看板]")
             appendLine(taskBoard(group, roster))
             appendLine()
             appendLine("[本轮]")
             appendLine("第 ${state.round} 轮 · 路由模式：${group.routing.label} · 剩余 @ 交接次数：$remaining")
-            appendLine("可 @ 的其他成员：$others")
             appendLine()
             appendLine("[共同对话（最近内容）]")
             appendLine(tail)
@@ -439,6 +449,24 @@ object AgentGroupEngine {
             }
             appendLine("- 需要更新任务时，在正文里明确说明任务状态变化；不要声称执行过你并未执行的操作。")
         }.trim()
+
+        return SpeakerPrompts(system = system, user = user)
+    }
+
+    /**
+     * Combined prompt for one speaker (stable system half + dynamic user half).
+     * Kept as the single-string entry point for tests and callers that do not split.
+     */
+    fun speakerPrompt(
+        group: AgentGroup,
+        roster: Map<String, String>,
+        speakerId: String,
+        state: GroupTurnState,
+        transcript: List<GroupMessage>,
+        maxTranscriptChars: Int = AgentGroupLimits.PROMPT_TRANSCRIPT_CHARS,
+    ): String {
+        val prompts = speakerPrompts(group, roster, speakerId, state, transcript, maxTranscriptChars)
+        return prompts.system + "\n\n" + prompts.user
     }
 
     /** Markdown export of the room: header, goal/memo, board, then the transcript. */
