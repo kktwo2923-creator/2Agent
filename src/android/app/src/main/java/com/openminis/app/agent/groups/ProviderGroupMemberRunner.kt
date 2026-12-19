@@ -93,7 +93,7 @@ class ProviderGroupMemberRunner(
                 else -> Unit
             }
         }
-        val text = text.toString()
+        val replyText = text.toString()
         val reportedTokens = usage?.let {
             it.inputTokens.coerceAtLeast(0).toLong() + it.outputTokens.coerceAtLeast(0).toLong()
         }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: 0
@@ -102,12 +102,12 @@ class ProviderGroupMemberRunner(
         val totalTokens = reportedTokens.takeIf { it > 0 } ?: (
             AgentGroupRules.estimateTokens(fullSystemPrompt) +
                 AgentGroupRules.estimateTokens(prompt) +
-                AgentGroupRules.estimateTokens(text)
+                AgentGroupRules.estimateTokens(replyText)
             ).coerceAtLeast(1)
         val label = entry.model.displayName.trim().ifEmpty { entry.model.id }
         AppLogger.info(TAG, "group=$groupId speaker=$speakerId model=$label tokens=$totalTokens")
         return GroupMemberReply(
-            text = text,
+            text = replyText,
             costUsd = 0.0,
             tokens = totalTokens,
             modelLabel = label,
