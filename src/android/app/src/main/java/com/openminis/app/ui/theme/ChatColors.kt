@@ -67,8 +67,15 @@ val LightChatPalette = ChatPalette(
     inputIconBorder = Color.Transparent,
     inputBorder = Color(0x4D3C3C43),
     primaryText = Color(0xFF000000),
-    secondaryText = Color(0x993C3C43),
-    tertiaryText = Color(0x4D3C3C43),
+    // [UI-contrast-light-text] The iOS secondaryLabel (60% of #3C3C43) measured 3.44:1 on
+    // white and 3.29:1 on #F2F2F7 — under WCAG AA's 4.5:1 for the 11–13sp labels it is used
+    // for (tool rows, helper status, timestamps). 75% keeps the same hue and hierarchy
+    // (still clearly below primaryText) and reaches 5.15:1 / 4.82:1.
+    secondaryText = Color(0xBF3C3C43),
+    // Tertiary is deliberately the quietest tier, but 30% alpha read as 1.74:1 — close to
+    // invisible on a phone in daylight. 60% keeps it subordinate (3.44:1, the level the
+    // secondary tier used to sit at) while legible for timestamps and hints.
+    tertiaryText = Color(0x993C3C43),
     disabledText = Color(0x2E3C3C43),
     userBubble = Color(0x1E787880),
     toolBg = Color(0xFFF2F2F7),
@@ -80,12 +87,16 @@ val LightChatPalette = ChatPalette(
     codeBlockBg = Color(0xFF000000),
     codeBlockText = Color(0xFF34C759),
     inlineCodeBg = Color(0xFFF2F2F7),
-    inlineCodeText = Color(0xFFFF9500),
-    link = Color(0xFF007AFF),
+    // #FF9500 on #F2F2F7 was 1.97:1: the inline-code chips were the least readable text in
+    // the light theme. A deeper amber keeps the "code is orange" cue at 4.50:1.
+    inlineCodeText = Color(0xFFB45309),
+    // 4.02:1 -> 5.05:1 on white; same blue family, one step darker.
+    link = Color(0xFF0A6CD9),
     blockquoteBar = Color(0x80FF9500),
     thinking = Color(0xFF007AFF),
     warningBg = Color(0x14FF9500),
-    warningText = Color(0x73000000),
+    // 45% black on the amber wash measured 3.32:1; 60% reaches 5.63:1.
+    warningText = Color(0x99000000),
     tableBorder = Color(0x1F000000),
     inputShadow = Color.Transparent,
     toastBg = Color(0x2E007AFF),
@@ -114,7 +125,10 @@ val DarkChatPalette = ChatPalette(
     inputBorder = Color(0x40545458),
     primaryText = Color(0xFFFFFFFF),
     secondaryText = Color(0x99EBEBF5),
-    tertiaryText = Color(0x4DEBEBF5),
+    // [UI-contrast-dark-text] 30% of #EBEBF5 on #000 was 2.27:1 — timestamps and helper
+    // clocks in the dark theme were the hardest text to read. 50% keeps the tier clearly
+    // below secondaryText (6.36:1) and reaches 4.65:1, i.e. AA for the 10–12sp it is used at.
+    tertiaryText = Color(0x80EBEBF5),
     disabledText = Color(0x2EEBEBF5),
     // [T-android-user-bubble-dark-contrast] The old 0x247676D7 was a 14%-alpha
     // translucent blue-grey that washed out to near-invisible on the #000 chat

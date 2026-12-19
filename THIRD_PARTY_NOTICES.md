@@ -11,7 +11,7 @@
 
 | 组件 | 来源和许可 |
 | --- | --- |
-| FreeHand 0.1.5 runtime（上游 main `5f69ac95`） | [Microsoft FreeHand](https://github.com/microsoft/FreeHand/tree/5f69ac95d79d240df9461400c0311749f21e3982) · MIT，见 [许可证](src/android/app/src/main/assets/cores/FREEHAND-LICENSE) 和 [附带声明](src/android/app/src/main/assets/cores/THIRD_PARTY_NOTICES.md) |
+| FreeHand 0.1.5 runtime（上游 main `2316b72e`） | [Microsoft FreeHand](https://github.com/microsoft/FreeHand/tree/2316b72ef8e2adcf9fb8dda21f92d75be05acc3e) · MIT，见 [许可证](src/android/app/src/main/assets/cores/FREEHAND-LICENSE) 和 [附带声明](src/android/app/src/main/assets/cores/THIRD_PARTY_NOTICES.md) |
 | Pi 1.10.0 | [Earendil Pi](https://github.com/earendil-works/pi/tree/v1.10.0) · MIT，见 [Pi 许可](tools/pi/pi.LICENSE)；TypeBox 的 MIT 声明保留在 [打包入口](src/android/app/src/main/assets/cores/pi.mjs) 头部 |
 | Python 3.12.16 | [CPython](https://github.com/python/cpython/tree/v3.12.16) · [PSF 及相关声明](docs/licenses/CPython.txt)，含标准库与 MCP 使用的 logging 模块 |
 | Node.js 22.23.5 | [Node.js](https://github.com/nodejs/node/tree/v22.23.5) · [MIT 与附带依赖许可](https://github.com/nodejs/node/blob/v22.23.5/LICENSE) |
@@ -26,4 +26,4 @@
 
 ## Execution profiles (56)
 
-Adapted from Microsoft FreeHand 0.1.5 runtime (MIT, Copyright Microsoft Corporation; upstream main 5f69ac95) and Pi Coding Agent 1.10.0 (MIT, Copyright 2026 Earendil Inc.). See [profile notes](docs/CORE-PROFILES.md), [FreeHand license](src/android/app/src/main/assets/cores/FREEHAND-LICENSE) and [Pi license](tools/pi/pi.LICENSE).
+Adapted from Microsoft FreeHand 0.1.5 runtime (MIT, Copyright Microsoft Corporation; upstream main 2316b72e) and Pi Coding Agent 1.10.0 (MIT, Copyright 2026 Earendil Inc.). See [profile notes](docs/CORE-PROFILES.md), [FreeHand license](src/android/app/src/main/assets/cores/FREEHAND-LICENSE) and [Pi license](tools/pi/pi.LICENSE).

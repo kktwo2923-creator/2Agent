@@ -770,9 +770,11 @@ internal class ChatExportRenderer(
          * wide layout, where a 7-column table still plans its columns as it would in
          * a tablet chat.
          */
-        /** iOS secondaryLabel for the page footer, resolved for the export's appearance. */
+        /** iOS secondaryLabel for the page footer, resolved for the export's appearance.
+         * Reads the palette so the exported page's footer matches the app's secondary
+         * text tier (and its contrast) instead of a second copy of the old alpha. */
         fun footerColor(dark: Boolean): Color =
-            if (dark) Color(0x99EBEBF5) else Color(0x993C3C43)
+            if (dark) DarkChatPalette.secondaryText else LightChatPalette.secondaryText
 
         fun rowWidthDp(wide: Boolean, context: Context): Float =
             if (wide) 1024f else context.resources.configuration.screenWidthDp.toFloat().coerceIn(360f, 460f)

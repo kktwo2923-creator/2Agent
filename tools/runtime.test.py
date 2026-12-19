@@ -19,10 +19,25 @@ ASSETS = Path(__file__).resolve().parent.parent / "src/android/app/src/main/asse
 sys.path.insert(0, str(ASSETS / "cores"))
 
 from runtime import agent as agent_mod  # noqa: E402
+from runtime import auth as auth_mod  # noqa: E402
 from runtime import calltrace, compaction, imagefiles, progress, providers, shellenv  # noqa: E402
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
-JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 32
+
+def _png() -> bytes:
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00")) + chunk(b"IEND", b""))
+
+
+# Complete files: FreeHand now refuses a signature whose framing is unfinished (a screenshot still being written).
+PNG = _png()
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 4 + b"\xff\xda" + b"\x00" * 8 + b"\xff\xd9"
 
 
 class FakeProvider:
@@ -81,6 +96,15 @@ class ImageSnapshotTests(unittest.TestCase):
                 self.assertTrue(block["image_url"].startswith("data:image/png;base64,"))
             else:
                 self.assertTrue(block["image_url"]["url"].startswith("data:image/png;base64,"))
+
+    def test_incomplete_image_is_refused(self):
+        (self.work / "partial.png").write_bytes(PNG[:20])
+        self.image_message("partial.png")
+        block = imagefiles.capture(self.agent)[0]["content"][1]
+        self.assertEqual(block["type"], "text")
+        self.assertIn("[harness] image not sent:", block["text"])
+        with self.assertRaises(ValueError):
+            imagefiles.local_data("partial.png", self.work, self.home)
 
     def test_bad_or_escaping_images_become_tool_visible_text(self):
         (self.work / "not-an-image.png").write_bytes(b"<html>error page</html>")
@@ -187,6 +211,32 @@ class ProviderAndRuntimeTests(unittest.TestCase):
             reminder.observe("")
             reminder.observe("")
             self.assertEqual(reminder.note(), progress.REMINDER)
+
+    def test_request_key_validates_only_the_selected_key(self):
+        self.assertIsNone(providers.request_key(None))
+        os.environ["TEST_BAD_KEY"] = "bad\u4e2dkey"
+        os.environ["TEST_GOOD_KEY"] = "  sk-ok  "
+        try:
+            with self.assertRaises(auth_mod.NeedLogin):
+                providers.request_key("TEST_BAD_KEY")
+            self.assertEqual(providers.request_key("TEST_GOOD_KEY"), "sk-ok")
+        finally:
+            os.environ.pop("TEST_BAD_KEY", None)
+            os.environ.pop("TEST_GOOD_KEY", None)
+
+    def test_image_input_error_distinguishes_explicit_rejection(self):
+        self.assertTrue(agent_mod.image_input_error(
+            json.dumps({"error": {"type": "invalid_request_error", "message": "Could not process image"}})))
+        self.assertFalse(agent_mod.image_input_error(
+            json.dumps({"error": {"type": "server_error", "message": "Could not process image"}})))
+
+    def test_budget_stop_blocks_when_past_spending_is_unknown(self):
+        budget = types.SimpleNamespace(cfg={"max_cost_usd": 1.0}, meta={"cost_known": False, "cost_usd": 0.1})
+        self.assertIn("past spending is unknown", agent_mod.Agent._budget_stop(budget))
+        spent = types.SimpleNamespace(cfg={"max_cost_usd": 1.0}, meta={"cost_known": True, "cost_usd": 1.2})
+        self.assertIn("reached", agent_mod.Agent._budget_stop(spent))
+        under = types.SimpleNamespace(cfg={"max_cost_usd": 1.0}, meta={"cost_known": True, "cost_usd": 0.2})
+        self.assertIsNone(agent_mod.Agent._budget_stop(under))
 
     def test_token_estimate_counts_non_ascii_and_ascii(self):
         self.assertEqual(compaction.estimate("a" * 400), 100)

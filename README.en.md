@@ -13,7 +13,7 @@
 | Core | Runtime | Tool execution |
 | --- | --- | --- |
 | Minis | Native Kotlin | Parallel where possible, with read-after-write ordering |
-| FreeHand | Python, FreeHand 0.1.5 runtime (upstream main 5f69ac95) | Sequential, mediated by Android |
+| FreeHand | Python, FreeHand 0.1.5 runtime (upstream main 2316b72e) | Sequential, mediated by Android |
 | Pi | Node.js, Pi Agent Core 1.10.0 | Sequential, mediated by Android |
 
 Android owns the provider connection, streaming, history, permissions, workspace and usage accounting. The two external cores run their upstream scheduling loops; this is not a port of their complete command-line applications.

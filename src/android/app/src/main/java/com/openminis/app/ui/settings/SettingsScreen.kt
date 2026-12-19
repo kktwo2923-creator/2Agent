@@ -2,7 +2,6 @@ package com.openminis.app.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,6 +75,7 @@ import androidx.compose.ui.res.stringResource
 import com.openminis.app.BuildConfig
 import com.openminis.app.R
 import com.openminis.app.ui.components.openExternalUrl
+import com.openminis.app.ui.components.SectionDesign
 import com.openminis.app.i18n.uppercaseForDisplay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -549,6 +549,11 @@ private fun buildFeedbackMailto(context: android.content.Context): String {
 
 /**
  * A grouped settings section with header and optional footer, matching iOS grouped List sections.
+ *
+ * [UI-ios-grouped-tokens] The rhythm now comes from [SectionDesign] — the same
+ * tokens the detail pages' SettingsSection uses — so the home list and a detail
+ * page cannot drift apart: 24dp between sections (was 20dp here, 24dp there),
+ * an 8dp header→card gap (was 6dp) and a 16dp footer inset (was 20dp).
  */
 @Composable
 private fun SettingsSection(
@@ -559,7 +564,7 @@ private fun SettingsSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 20.dp),
+            .padding(top = SectionDesign.SectionTopGap),
     ) {
         // Section header
         Text(
@@ -568,16 +573,20 @@ private fun SettingsSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Medium,
             letterSpacing = 0.5.sp,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            modifier = Modifier.padding(
+                start = SectionDesign.ScreenHorizontalPadding,
+                end = SectionDesign.ScreenHorizontalPadding,
+                bottom = SectionDesign.HeaderToCardGap,
+            ),
         )
 
         // Section card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(color = MaterialTheme.colorScheme.surfaceContainerLow),
+                .padding(horizontal = SectionDesign.ScreenHorizontalPadding)
+                .clip(SectionDesign.CardShape)
+                .background(color = SectionDesign.cardColor()),
         ) {
             content()
         }
@@ -588,7 +597,11 @@ private fun SettingsSection(
                 text = footer,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                modifier = Modifier.padding(
+                    start = SectionDesign.ScreenHorizontalPadding,
+                    end = SectionDesign.ScreenHorizontalPadding,
+                    top = SectionDesign.CardToFooterGap,
+                ),
                 lineHeight = 16.sp,
             )
         }

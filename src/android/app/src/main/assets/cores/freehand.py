@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdio-only host adapter for FreeHand 0.1.5 runtime (upstream main 5f69ac95). See FREEHAND-LICENSE.
+"""Stdio-only host adapter for FreeHand 0.1.5 runtime (upstream main 2316b72e). See FREEHAND-LICENSE.
 
 The unmodified Agent.run_turn is the scheduler. This entry point never starts
 FreeHand's filesystem session, built-in model transport, or shell executor.

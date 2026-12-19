@@ -98,8 +98,7 @@ def _per_million(inp: float, cached: float, write: float, out: float) -> dict[st
 # USD per token, the prices the model sees in its status line; unknown models show no cost rather than a wrong one.
 # Official standard rates (developers.openai.com/api/docs/pricing, read 2026-10-11): input, cached input, cache write,
 # output. A request with more than LONG_CONTEXT_ABOVE input tokens is billed entirely at its "long" rates.
-# Benchmark runs pin flat gpt-6-astra rates instead (integrations/harbor.py). Prices change: pricing_per_token
-# in a session's config.json overrides this table.
+# Prices change: pricing_per_token in a session's config.json overrides this table.
 LONG_CONTEXT_ABOVE = 272_000
 PRICING: dict[str, dict[str, Any]] = {
     "gpt-6.2-astra": {**_per_million(8, 0.40, 10, 40), "long": _per_million(16, 0.80, 20, 60)},
@@ -212,6 +211,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "compaction": dict(_compaction.DEFAULTS),
     "workdir": "/app",
     "bash_timeout_s": 120,
+    "cache_keepalive_s": 240,
+    "cache_keepalive_max": None,
     "tool_output_max_chars": 40000,
     "image_max_bytes": 4000000,
     "status_line": True,
@@ -248,6 +249,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "keep_reasoning_items": "keep encrypted reasoning items in the transcript (continuity of reasoning across turns)",
         "workdir": "cwd of bash and the base for relative paths",
         "bash_timeout_s": "default seconds before a bash command is killed (bash may pass timeout_s per call)",
+        "cache_keepalive_s": "anthropic: while a command runs, refresh the prompt cache this many seconds after the "
+                             "last request began, so that a wait longer than the cache's five-minute lifetime does "
+                             "not make the next call write the whole context again; null or 0 = never",
+        "cache_keepalive_max": "most refreshes during one command; null = as many as cost less than writing the "
+                               "context again at the model's prices",
         "tool_output_max_chars": "a tool result longer than this is truncated in the middle in the transcript; "
                                  "the full text is saved under log/outputs/",
         "image_max_bytes": "largest image file attached from the person's message (pasted, dropped or named)",
@@ -273,9 +279,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
 }
 
-def tool_specs(user: str = "root") -> list[dict[str, Any]]:
+def tool_specs(user: str = "root", *, interactive: bool = True) -> list[dict[str, Any]]:
     """The one tool, bash. Its description names the account commands run as (root in most task containers)."""
     specs = _tool_specs(user)
+    if not interactive:
+        return specs
     params = specs[0]["parameters"]
     params["properties"]["description"] = {
         "type": "string",
@@ -594,6 +602,10 @@ class ModelError(Exception):
 
 def image_input_error(body: str) -> bool:
     """Some gateways report image validation as an HTTP 200 stream with an unknown error code."""
+    # A generic processing failure can also be transient. Only treat an explicit input rejection as permanent.
+    if _auth.error_code(body) == "invalid_request_error" and re.fullmatch(
+            r"could not process (?:the )?image[.!]?", error_detail(body), re.I):
+        return True
     return bool(re.search(r"input_image image_url normalization error|\binvalid_image(?:_[a-z]+)?\b|"
                           r"\binvalid image\b|\bimage data\b.*\b(?:invalid|valid image|decode)\b", body, re.I))
 
@@ -769,6 +781,10 @@ class Agent:
         self._compacting = False
         self._summary_request: Any = None
         self.request_ends: list[int] = []               # message counts of the last requests (Claude cache points)
+        self._last_wire: dict[str, Any] | None = None  # exact cached prefix, only while running tools
+        self._cache_t0 = 0.0
+        self._last_cache_tokens = 0
+        self._keepalive_off = False
         self.observer: Callable[[str, dict[str, Any]], Any] | None = None   # a display: model calls, tools, edits, logs
         self.pre_bash_hook: Callable[[str], str | None] | None = None
         self.post_bash_hook: Callable[[str, int, float], Any] | None = None
@@ -779,14 +795,17 @@ class Agent:
         except Exception:  # noqa: BLE001
             self.user = "the current user"
         self.provider: Any = _providers.get(None)
+        self._interactive = True
 
     @property
     def tools(self) -> list[dict[str, Any]]:
         # Built once per session: every model call, context estimate and request fingerprint reads the same specs.
+        # `interactive` can flip between runs of one session (run_turn sets it), so key the cache on it.
+        interactive = getattr(self, "_interactive", True)
         cached = getattr(self, "_tools_cache", None)
-        if cached is None:
-            cached = self._tools_cache = tool_specs(self.user)
-        return cached
+        if cached is None or cached[0] != interactive:
+            cached = self._tools_cache = (interactive, tool_specs(self.user, interactive=interactive))
+        return cached[1]
 
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
@@ -967,6 +986,7 @@ class Agent:
         self.provider = _providers.get(provider)
         self.load_prompt()                               # the image note names the new format
         self.request_ends = []
+        self._last_wire, self._keepalive_off = None, False
         self.edited_pending = False
         if before:
             self.notes.append(f"[harness] the person switched the model from {previous} to {model}. "
@@ -1129,7 +1149,7 @@ class Agent:
         if plan_signs(self.cfg):
             return _auth.Store().access_token(force_refresh), "chatgpt"
         if mode in ("auto", "api_key"):
-            key = _providers.api_key(_providers.key_env(self.cfg, self.provider))
+            key = _providers.request_key(_providers.key_env(self.cfg, self.provider))
             if key:
                 return key, "api_key"
         return None, "none"
@@ -1380,7 +1400,12 @@ class Agent:
         if self._req is not None:
             self.trace.response(self._req, ok, **fields)
 
-    def account(self, resp: dict[str, Any]) -> None:
+    def _rates(self, inp: int) -> dict[str, Any]:
+        model = str(self.cfg.get("model"))
+        pr = self.cfg.get("pricing_per_token") or PRICING.get(base_model(model)) or cached_pricing(model) or {}
+        return pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
+
+    def account(self, resp: dict[str, Any], *, keepalive: bool = False) -> None:
         u = resp.get("usage") or {}
         inp = int(u.get("input_tokens") or 0)
         cached = int(((u.get("input_tokens_details") or {}).get("cached_tokens")) or 0)
@@ -1388,11 +1413,10 @@ class Agent:
         out = int(u.get("output_tokens") or 0)
         reasoning = int(((u.get("output_tokens_details") or {}).get("reasoning_tokens")) or 0)
         priced = str(self.cfg.get("model"))
-        pr = self.cfg.get("pricing_per_token") or PRICING.get(base_model(priced)) or cached_pricing(priced)
+        rate = self._rates(inp)
         m = self.meta
         reported_cost = u.get("cost_usd")
-        if pr:
-            rate = pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
+        if rate:
             plain = max(inp - cached - written, 0)          # input tokens neither read from nor written to the cache
             cost = (plain * float(rate.get("input", 0)) + cached * float(rate.get("cached_input", 0))
                     + written * float(rate.get("cache_write", rate.get("input", 0))) + out * float(rate.get("output", 0)))
@@ -1404,13 +1428,23 @@ class Agent:
             cost = 0.0
             has_cost = False
             m["cost_known"] = False
-        m["model_calls"] += 1
         m["input_tokens"] += inp
         m["cached_tokens"] += cached
         m["cache_write_tokens"] = m.get("cache_write_tokens", 0) + written
         m["output_tokens"] += out
         m["reasoning_tokens"] += reasoning
         m["cost_usd"] = round(m["cost_usd"] + cost, 6)
+        if keepalive:
+            # Even a partial rewrite can cost more than many reads. Don't pay for another one.
+            hit = cached >= self._last_cache_tokens and not written and not out
+            if not hit:
+                self._last_wire = None
+            m["cache_keepalives"] = m.get("cache_keepalives", 0) + 1
+            m["cache_keepalive_cost_usd"] = round(m.get("cache_keepalive_cost_usd", 0.0) + cost, 6)
+            self.journal("cache_keepalive", ok=True, hit=hit, input_tokens=inp, cached_tokens=cached,
+                         cache_write_tokens=written, output_tokens=out, cost_usd=round(cost, 6) if has_cost else None)
+            return
+        m["model_calls"] += 1
         context = resp.get("_provider_context_tokens") if self.cfg.get("provider") == _providers.COPILOT else None
         m["last_context_tokens"] = context if type(context) is int and context > 0 else inp
         self.context_est = None
@@ -1421,6 +1455,18 @@ class Agent:
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
                      latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
+
+    def _budget_stop(self) -> str | None:
+        limit = self.cfg.get("max_cost_usd")
+        if limit is None:
+            return None
+        if not self.meta.get("cost_known", True):
+            return (f"Cannot enforce max_cost_usd={limit}: past spending is unknown. "
+                    "Start a new session with known pricing (pricing_per_token) and a remaining budget. "
+                    "Setting prices now cannot recover past costs.")
+        if self.meta["cost_usd"] >= float(limit):
+            return f"max_cost_usd={limit} reached"
+        return None
 
     def compaction_event(self, kind: str, **fields: Any) -> None:
         self.journal(kind, **fields)
@@ -1456,6 +1502,9 @@ class Agent:
             for messages, previous, split in tasks:
                 if not messages and not previous:
                     continue
+                # A split summary can have spent the budget on its first part.
+                if stop := self._budget_stop():
+                    raise ValueError(stop)
                 content = _compaction.prompt(messages, self.provider, previous, split)
                 request.items = [self.provider.user([{"type": "input_text", "text": content}])]
                 cap = int(original_cfg.get("max_output_tokens") or 16384)
@@ -1565,7 +1614,7 @@ class Agent:
                     pass
             killed = False
             try:
-                rc = p.wait(timeout=timeout)
+                rc = self._wait_command(p, timeout)
             except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
                 try:
                     os.killpg(p.pid, signal.SIGKILL)
@@ -1606,6 +1655,76 @@ class Agent:
         shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
         tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
+
+    def _wait_command(self, p: subprocess.Popen, timeout: int) -> int:
+        deadline = time.monotonic() + timeout
+        interval = self.cfg.get("cache_keepalive_s")
+        if not self._last_wire or type(interval) not in (int, float) or not 0 < interval < 300:
+            return p.wait(timeout=timeout)
+        rates = self._rates(self.meta["last_context_tokens"])
+        read = float(rates.get("cached_input") or 0)
+        write = float(rates.get("cache_write", rates.get("input")) or 0)
+        if not 0 < read < write:
+            return p.wait(timeout=timeout)
+        # A refresh is only useful while its cost is less than the write it can save.
+        cap = self.cfg.get("cache_keepalive_max")
+        stop_at = self.meta["cost_usd"] + self._last_cache_tokens * (write - read)
+        budget = self.cfg.get("max_cost_usd")
+        for _ in range(cap if isinstance(cap, int) else 200):
+            due = max(0.0, self._cache_t0 + interval - time.monotonic())
+            if not self._last_wire or due >= deadline - time.monotonic():
+                break
+            try:
+                return p.wait(timeout=due)
+            except subprocess.TimeoutExpired:
+                pass
+            after = self.meta["cost_usd"] + self._last_cache_tokens * read
+            if after >= stop_at or (budget and after > float(budget)):
+                break
+            if time.monotonic() - self._cache_t0 >= 300:  # already expired: refreshing would buy another write
+                break
+            if self._cancel.is_set() or p.poll() is not None or time.monotonic() >= deadline:
+                break
+            try:
+                self._refresh_cache(p, deadline)
+            except Exception as exc:  # noqa: BLE001 -- even failure to start the worker must not abandon the process
+                self._last_wire = None
+                self.log(f"prompt cache keep-alive failed ({exc.__class__.__name__})")
+        return p.wait(timeout=max(0.0, deadline - time.monotonic()))
+
+    def _refresh_cache(self, p: subprocess.Popen, deadline: float) -> None:
+        # Only the command's owner updates the session. A stalled request must never delay killing the process.
+        wire, refresh = self._last_wire, self.provider.keepalive
+        usage, status = None, None
+
+        def send() -> None:
+            nonlocal usage, status
+            try:
+                token, _ = self.credentials()
+                if token:
+                    usage = refresh(self, token, wire, tracker)
+            except Exception as exc:  # noqa: BLE001 -- don't log provider error bodies or fail the command
+                status = getattr(exc, "status_code", None)
+
+        self._cache_t0 = time.monotonic()
+        with _providers._SocketTracker(self) as tracker:
+            worker = threading.Thread(target=send, daemon=True)
+            worker.start()
+            try:
+                while worker.is_alive():
+                    left = deadline - time.monotonic()
+                    if left <= 0 or self._cancel.is_set() or p.poll() is not None:
+                        self._last_wire = None
+                        return
+                    worker.join(min(left, 0.05))
+            finally:
+                tracker.abort()
+        if usage is None:
+            self._last_wire = None
+            self._keepalive_off = status in (400, 404, 422)
+            self.journal("cache_keepalive", ok=False, status=status)
+            return
+        self.account({"usage": usage}, keepalive=True)
 
     @contextlib.contextmanager
     def _session_lock(self) -> Iterator[None]:
@@ -1692,8 +1811,8 @@ class Agent:
             self.save_transcript()
 
     def submit(self, text: str, images: list[dict[str, Any]] | None = None, clear_cancel: bool = True,
-               on_cancel: Callable[[], None] | None = None) -> tuple[str, str]:
-        """Interactive: add the person's message (and any images) and run one turn. Returns (status, summary or reply
+               on_cancel: Callable[[], None] | None = None, *, interactive: bool = True) -> tuple[str, str]:
+        """Add the person's message (and any images) and run one turn. Returns (status, summary or reply
         text). A turn the person stops is tidied here (*on_cancel*, by default interrupted()) before Cancelled or
         KeyboardInterrupt goes on to the caller."""
         with self._session_lock():
@@ -1708,7 +1827,9 @@ class Agent:
                 self.journal("user", text=text, images=len(images or []))
                 self.meta["status"] = "running"
                 self.save_transcript()
-                status, summary = self.run_turn(interactive=True)
+                status, summary = self.run_turn(interactive=interactive)
+                if status == "done":  # A headless follow-up still replies within a resumable session.
+                    status = "replied"
             except (Cancelled, KeyboardInterrupt):
                 # Saved while the lock is still held: once it is free another process may start a turn, and a save
                 # from here after that would put this process's older transcript over that turn's.
@@ -1737,6 +1858,8 @@ class Agent:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
+        # A session can move between an interactive interface and a headless script.
+        self._interactive = interactive
         # Keep session-wide turn numbers while giving each run its own loop budget.
         start_turn = self.meta["turn"]
         empty_replies = 0
@@ -1746,8 +1869,8 @@ class Agent:
             m = self.meta
             if m["turn"] - start_turn >= int(self.cfg.get("max_turns") or 10**9):
                 return "stopped_max_turns", f"max_turns={self.cfg.get('max_turns')} reached"
-            if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
-                return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
+            if reason := self._budget_stop():
+                return "stopped_max_cost", reason
             self._check_cancel()
             self.load_transcript_if_edited()
             # Older histories and offline edits may still refer to local files. Freeze them before the first send.
@@ -1763,8 +1886,8 @@ class Agent:
             m["turn"] += 1
             if not overflow_compacted:
                 self.compact_context()
-            if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
-                return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
+            if reason := self._budget_stop():
+                return "stopped_max_cost", reason
             if progress is not None:
                 note = progress.note()
                 if note:

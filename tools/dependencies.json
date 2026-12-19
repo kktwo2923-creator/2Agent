@@ -1138,7 +1138,7 @@
   "coreFiles": [
     {
       "path": "src/android/app/src/main/assets/agent-runtime/runtime.txt",
-      "sha256": "026c4fad9c7fee7e24c09ac26856eecc1a24c258b8b5f558ac96b0c0a7997ca2"
+      "sha256": "b4c6b29049f160145c802cb110fe05a7a565c44cbb811dbc15174654d23738f1"
     },
     {
       "path": "src/android/app/src/main/assets/cores/FREEHAND-LICENSE",
@@ -1150,7 +1150,7 @@
     },
     {
       "path": "src/android/app/src/main/assets/cores/freehand.py",
-      "sha256": "fa256415c639956b37d8d9565e2509b129a87e15242d50a84860eae7a238923e"
+      "sha256": "107cbc04ef01f66f6826c7860e615007a283f53f952ad928085b37fa778e4d82"
     },
     {
       "path": "src/android/app/src/main/assets/cores/pi.mjs",
@@ -1158,11 +1158,11 @@
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/__init__.py",
-      "sha256": "c415a3483c1418c9ab9c8d86a5276a0d01ff3f67b6665b68c15bb4c6888869ba"
+      "sha256": "4ad91ae4d4b68c38a43e230996122ac3ab4ff1064be800fedd531f2d8320b803"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/agent.py",
-      "sha256": "9ba4cba97c584fbcc5c925cafb9f01b49f6f4057099d0c73a1b9e41c430a89ac"
+      "sha256": "997fcfc12852d24c8ae5517fe3dff2a9cc229d8209483687edbcb713f4619842"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/auth.py",
@@ -1178,7 +1178,7 @@
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/imagefiles.py",
-      "sha256": "d7d68f8b98de996b75bcc0d95fdc174cbc64c196a2afd38dddfe1fce78fadd89"
+      "sha256": "5fcc9c5d985aa6114426d548708493a32aad7730f35bf35f8bafb838b401c1a2"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/progress.py",
@@ -1186,7 +1186,7 @@
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/providers.py",
-      "sha256": "cce46087f4a9f4f40f745b3a58559b412007f62b6fab453d8d3c6b43eb9c879a"
+      "sha256": "bb22709ab0576467ae815b8f488c5fc22e90c67ecee677e7ff412efd42eba88a"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/shellenv.py",

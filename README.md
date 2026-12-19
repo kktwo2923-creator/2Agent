@@ -26,7 +26,7 @@
 | 核心 | 运行方式 | 工具调度 |
 | --- | --- | --- |
 | **Minis** | 默认的 Kotlin 原生循环 | 支持并行调用和读写顺序控制 |
-| **FreeHand** | Python 运行 Microsoft FreeHand 0.1.5 runtime（上游 main `5f69ac95`）的 `Agent.run_turn()` | 逐项向宿主请求工具 |
+| **FreeHand** | Python 运行 Microsoft FreeHand 0.1.5 runtime（上游 main `2316b72e`）的 `Agent.run_turn()` | 逐项向宿主请求工具 |
 | **Pi** | Node.js 运行 Pi Agent Core 1.10.0 的 `runAgentLoop()` | 按调用顺序等待宿主回执 |
 
 核心决定下一步请求模型、使用工具还是结束。Android 宿主负责模型连接、流式输出、对话持久化、上下文压缩、权限确认与用量统计。切换核心不会替换模型，也不需要复制聊天记录。外部核心接入的是调度循环，不是两套完整的命令行客户端。

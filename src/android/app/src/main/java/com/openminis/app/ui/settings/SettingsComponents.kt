@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openminis.app.i18n.uppercaseForDisplay
+import com.openminis.app.ui.components.SectionDesign
 
 /**
  * Shared primitives for settings pages. Grouped-card layout (iOS inset-grouped style).
@@ -262,12 +263,19 @@ fun SettingsSection(
         // asymmetry it cost was invisible in a tall multi-row card and glaring
         // in a single-row one ("Status / Enabled", "Voice Services", the
         // thinking-rules note).
+        //
+        // [UI-ios-grouped-tokens] Geometry now comes from SectionDesign, the
+        // single source of truth for the iOS inset-grouped look (16dp screen
+        // inset, ~10pt card radius, card on surfaceContainerLow). Before, this
+        // file carried its own 14dp radius while SettingsScreen used 12dp and
+        // SectionDesign documented 12dp, so the same grouped list changed shape
+        // from page to page.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                .padding(horizontal = SectionDesign.ScreenHorizontalPadding)
+                .clip(SectionDesign.CardShape)
+                .background(SectionDesign.cardColor()),
             content = content,
         )
         if (footer != null) {
