@@ -25,6 +25,14 @@ private fun label(s:GoalState) = when(s.status) {
  * leave a permanent bar after the turn/goal has ended. */
 internal fun activeTaskGoal(goal: GoalState?): GoalState? = goal?.takeIf { it.status == "active" }
 
+/** The menu row says what the goal is doing without opening the sheet first. */
+internal fun goalMenuLabel(goal: GoalState?): String = when (goal?.status) {
+    "active" -> "目标模式 · 进行中 ${goal.used}/${goal.limit}"
+    "paused" -> "目标模式 · 已暂停"
+    "done" -> "目标模式 · 已达成"
+    else -> "目标模式"
+}
+
 @Composable internal fun TaskStrip(vm: ChatViewModel, open: () -> Unit) {
     val state by vm.taskControl.goal.collectAsState()
     val pending by vm.taskControl.interrupted.collectAsState()
@@ -42,6 +50,13 @@ internal fun activeTaskGoal(goal: GoalState?): GoalState? = goal?.takeIf { it.st
                 Column(Modifier.weight(1f)) {
                     Text("${label(goal)} · 额外 ${goal.used}/${goal.limit} 轮",style=MaterialTheme.typography.labelMedium,color=ChatFinish.accent())
                     Text(goal.target,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
+                    if (goal.progress.isNotBlank()) Text(
+                        goal.progress,
+                        maxLines=1,
+                        overflow=TextOverflow.Ellipsis,
+                        style=MaterialTheme.typography.bodySmall,
+                        color=MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 TextButton(onClick={ vm.pauseChatGoal() }) { Text("暂停") }
             }
@@ -75,19 +90,29 @@ internal fun activeTaskGoal(goal: GoalState?): GoalState? = goal?.takeIf { it.st
         val next = if (same) goal!!.copy(limit=limit,status="active",reason="") else GoalMode.create(target,criteria,limit)
         vm.setChatGoal(next,now); dismiss()
     }
-    AlertDialog(onDismissRequest=dismiss,title={Text("目标模式")}, text={
+    AlertDialog(onDismissRequest=dismiss,icon={Icon(Icons.Outlined.Flag,null,tint=ChatFinish.accent())},title={Text("目标模式")}, text={
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(10.dp)) {
             if (goal != null) {
-                Text("${label(goal)} · 已续跑 ${goal.used}/${goal.limit}",color=ChatFinish.accent())
-                if (goal.progress.isNotBlank()) Text("进展：${goal.progress}")
-                if (goal.evidence.isNotBlank()) Text("依据：${goal.evidence}")
-                if (goal.reason.isNotBlank()) Text(goal.reason)
+                Surface(shape=RoundedCornerShape(12.dp), color=MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        Text("${label(goal)} · 已续跑 ${goal.used}/${goal.limit}",color=ChatFinish.accent(),style=MaterialTheme.typography.labelMedium)
+                        Text(goal.target,style=MaterialTheme.typography.bodyMedium)
+                        if (goal.criteria.isNotBlank()) Text("验收条件：${goal.criteria}",style=MaterialTheme.typography.bodySmall)
+                        if (goal.plan.isNotBlank()) {
+                            Text("计划",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(goal.plan,style=MaterialTheme.typography.bodySmall)
+                        }
+                        if (goal.progress.isNotBlank()) Text("进展：${goal.progress}",style=MaterialTheme.typography.bodySmall)
+                        if (goal.evidence.isNotBlank()) Text("依据：${goal.evidence}",style=MaterialTheme.typography.bodySmall)
+                        if (goal.reason.isNotBlank()) Text(goal.reason,style=MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
             OutlinedTextField(target,{target=it.take(1000)},enabled=!busy,label={Text("要达成什么？")},minLines=2,maxLines=6)
             OutlinedTextField(criteria,{criteria=it.take(600)},enabled=!busy,label={Text("验收条件（选填）")},maxLines=4)
             Text("最多额外续跑 $limit 轮" + if (limit == 0) "（仅跟踪）" else "")
             Slider(value=limit.toFloat(),onValueChange={limit=(it+.5f).toInt().coerceIn(0,10)},enabled=!busy,valueRange=0f..10f,steps=9)
-            Text("仅对本对话手动发送生效。每次续跑可能有多次模型和工具调用，会产生用量。无新证据、断网、等待确认或达到上限时暂停；重启后需手动恢复。",style=MaterialTheme.typography.bodySmall)
+            Text("目标模式会由助手自动规划步骤、持续推进并汇报进展；达到上限、无新证据、断网、等待确认或停止时暂停，重启后需手动恢复。每次续跑可能产生多次模型与工具用量。",style=MaterialTheme.typography.bodySmall)
             if (goal != null && !same) Text("修改目标或验收条件会新建目标，旧进展和额度将重置。")
             if (pending!=null) Text("请先处理待恢复的请求。",color=MaterialTheme.colorScheme.error)
             if (exhausted) Text("次数已用尽。请提高上限，或结束本目标。",color=MaterialTheme.colorScheme.error)

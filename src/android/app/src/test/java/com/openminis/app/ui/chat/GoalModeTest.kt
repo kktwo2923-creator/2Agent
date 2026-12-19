@@ -84,6 +84,19 @@ class GoalModeTest {
         }
     }
 
+    @Test fun planIsStoredWithReportsAndOlderStatesStillLoad() {
+        val plan = "[x] 读取两份表格\n[ ] 校对合计"
+        val active = GoalMode.update(goal, report().put("plan", plan))
+        assertEquals(plan, active.plan)
+        val loaded = requireNotNull(GoalMode.decode(GoalMode.encode(active)))
+        assertEquals(plan, loaded.plan)
+        val legacy = JSONObject(GoalMode.encode(goal)).apply { remove("plan") }
+        assertEquals("", GoalMode.decode(legacy.toString())?.plan)
+        assertThrows(IllegalArgumentException::class.java) {
+            GoalMode.update(goal, report().put("plan", "步".repeat(1201)))
+        }
+    }
+
     @Test fun doneRemainsAModelReportAndIsTerminal() {
         val done = GoalMode.update(goal, report("两张表均可读取", "回读 a.csv 和 b.csv 均成功", "done"))
         assertEquals("done", done.status)

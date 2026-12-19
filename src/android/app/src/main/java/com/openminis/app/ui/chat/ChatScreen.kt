@@ -3604,6 +3604,7 @@ fun ChatScreen(
                             // of the memory_get / memory_write tools and the
                             // system-prompt injection.
                             val menuMemoryEnabled by viewModel.memoryEnabled.collectAsState()
+                            val menuGoal by viewModel.taskControl.goal.collectAsState()
                             // [T-android-menu-icons-ios] Every row's icon goes
                             // through MenuItemIcon (one size, Outlined only) and
                             // follows the iOS SF Symbol for the same item, so the
@@ -3627,8 +3628,9 @@ fun ChatScreen(
                                 },
                             )
                             if (!viewModel.isHelper) DropdownMenuItem(
-                                text = { Text("目标模式") },
+                                text = { Text(goalMenuLabel(menuGoal)) },
                                 onClick = { showChatMenu = false; showGoal = true },
+                                leadingIcon = { MenuItemIcon(MenuSymbols.Flag) },
                             )
                             val selectedCore by viewModel.chatCore.collectAsState()
                             DropdownMenuItem(
