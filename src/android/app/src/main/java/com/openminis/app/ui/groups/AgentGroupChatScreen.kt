@@ -183,6 +183,30 @@ fun AgentGroupChatScreen(
                     onClick = { showSettings = true },
                 )
             }
+            // Orca/Mira-style "needs you" banner: a paused room waits on a person,
+            // so put the way back right above the transcript instead of only in
+            // the top bar's icon row.
+            if (group != null && group.status == GroupStatus.PAUSED) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "群组已暂停 · 待你恢复后继续",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { vm.setStatus(GroupStatus.ACTIVE) }) { Text("恢复") }
+                    }
+                }
+            }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     state.loading -> Text(
@@ -330,6 +354,8 @@ fun AgentGroupChatScreen(
                     onDraftChange = { draft = it },
                     members = group.members,
                     names = state.rosterNames,
+                    queued = state.queued,
+                    onClearQueue = vm::clearQueue,
                     onSend = {
                         if (vm.send(draft)) draft = ""
                     },
@@ -756,14 +782,40 @@ private fun GroupComposer(
     onDraftChange: (String) -> Unit,
     members: List<GroupMember>,
     names: Map<String, String>,
+    queued: List<String>,
+    onClearQueue: () -> Unit,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+            // Mira-style queue strip: messages sent mid-round wait here and are
+            // picked up automatically when the running round finishes.
+            if (queued.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 10.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "待发送 ${queued.size} 条：${queued.first().replace('\n', ' ').take(30)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onClearQueue) { Text("清空", style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+            }
             // One tap inserts the exact mention the router matches on, so the user
             // never has to remember or mistype a member name.
-            if (enabled && !running && members.isNotEmpty()) {
+            if (enabled && members.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -797,7 +849,7 @@ private fun GroupComposer(
                         Text(
                             when {
                                 !enabled -> "群组已暂停，恢复后可发送"
-                                running -> "群成员正在回复…"
+                                running -> "本轮进行中，发送会加入队列…"
                                 else -> "发送消息，@成员名 指定交接…"
                             },
                             maxLines = 1,
@@ -806,20 +858,25 @@ private fun GroupComposer(
                     },
                     maxLines = 4,
                 )
-                IconButton(
-                    onClick = {
-                        if (running) {
-                            onStop()
-                        } else if (enabled && draft.isNotBlank()) {
-                            onSend(draft)
-                        }
-                    },
-                    enabled = running || (enabled && draft.isNotBlank()),
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    if (running) {
+                if (running) {
+                    IconButton(onClick = onStop, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.Stop, contentDescription = "停止本轮", tint = MaterialTheme.colorScheme.error)
-                    } else {
+                    }
+                    if (enabled && draft.isNotBlank()) {
+                        IconButton(onClick = { onSend(draft) }, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "加入发送队列",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                } else {
+                    IconButton(
+                        onClick = { if (enabled && draft.isNotBlank()) onSend(draft) },
+                        enabled = enabled && draft.isNotBlank(),
+                        modifier = Modifier.size(48.dp),
+                    ) {
                         Icon(
                             Icons.AutoMirrored.Filled.Send,
                             contentDescription = "发送",

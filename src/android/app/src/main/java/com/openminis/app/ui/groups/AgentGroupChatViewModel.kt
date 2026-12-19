@@ -14,6 +14,7 @@ import com.openminis.app.agent.groups.GroupBudget
 import com.openminis.app.agent.groups.GroupTextRoute
 import com.openminis.app.agent.groups.GroupMember
 import com.openminis.app.agent.groups.GroupMessage
+import com.openminis.app.agent.groups.GroupMessageQueue
 import com.openminis.app.agent.groups.GroupRoutingMode
 import com.openminis.app.agent.groups.GroupStatus
 import com.openminis.app.agent.groups.GroupTask
@@ -45,6 +46,8 @@ data class AgentGroupChatUiState(
     val streamingSpeakerId: String? = null,
     val streamingSpeakerName: String = "",
     val streamingText: String = "",
+    /** Follow-up messages sent while a round is running, oldest first. */
+    val queued: List<String> = emptyList(),
     val notice: String? = null,
 )
 
@@ -64,6 +67,7 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private var turnJob: Job? = null
     private var savingSettings = false
+    private val queue = GroupMessageQueue()
 
     private fun textModelGroups(): List<Pair<String, String>> = repo.config.value.modelGroups
         .filter { group -> repo.availableMemberEntries(group).any(GroupTextRoute::eligible) }
@@ -83,6 +87,7 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
             }.getOrDefault(emptyList())
             val group = runCatching { store.group(groupId) }.getOrNull()
             val messages = runCatching { store.messages(groupId) }.getOrDefault(emptyList())
+            queue.clear()
             _state.value = AgentGroupChatUiState(
                 groupId = groupId,
                 group = group,
@@ -97,17 +102,42 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun send(rawText: String): Boolean {
         val snapshot = _state.value
-        val groupId = snapshot.groupId
         val group = snapshot.group ?: return false
-        if (snapshot.running || savingSettings) return false
         val text = rawText.trim()
         if (text.isEmpty()) return false
+        if (savingSettings) return false
         if (group.status != GroupStatus.ACTIVE) {
             _state.update {
                 it.copy(notice = "群组当前为${group.status.label}，请先恢复为进行中。")
             }
             return false
         }
+        if (snapshot.running || turnJob?.isActive == true) {
+            // Mira-style queue: a message sent mid-round waits for the next turn
+            // instead of being dropped, and is picked up automatically when the
+            // current round finishes normally.
+            val accepted = queue.enqueue(text)
+            _state.update {
+                it.copy(
+                    queued = queue.snapshot(),
+                    notice = if (accepted) "已加入发送队列，本轮结束后自动发送。"
+                    else "待发送队列已满（最多 ${AgentGroupLimits.QUEUE_MAX} 条），请稍后再发。",
+                )
+            }
+            return accepted
+        }
+        startTurnLoop(text)
+        return true
+    }
+
+    fun clearQueue() {
+        queue.clear()
+        _state.update { it.copy(queued = emptyList()) }
+    }
+
+    private fun startTurnLoop(firstText: String) {
+        val snapshot = _state.value
+        val groupId = snapshot.groupId
         val rosterNames = snapshot.rosterNames.ifEmpty {
             snapshot.roster.associate { it.id to it.name }
         }
@@ -121,111 +151,142 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         turnJob = viewModelScope.launch(Dispatchers.IO) {
-            // Coalesce fast stream deltas: publishing every token churns the whole chat
-            // screen's Compose state; 60ms / 240 chars keeps streaming smooth.
-            val pendingDelta = StringBuilder()
-            var lastFlushNs = 0L
-            fun flushDelta(speakerId: String) {
-                if (pendingDelta.isEmpty()) return
-                val chunk = pendingDelta.toString()
-                pendingDelta.setLength(0)
-                lastFlushNs = System.nanoTime()
-                _state.update { s ->
-                    if (s.streamingSpeakerId == speakerId) s.copy(streamingText = s.streamingText + chunk) else s
-                }
-            }
-            try {
-                val result = orchestrator.sendUserMessage(groupId, text, rosterNames) { event ->
-                    when (event) {
-                        is GroupTurnEvent.MessageAdded -> {
-                            pendingDelta.setLength(0)
-                            _state.update { s ->
-                                val messages = if (s.messages.any { it.id == event.message.id }) s.messages
-                                else s.messages + event.message
-                                if (event.message.role == GroupMessage.ROLE_AGENT &&
-                                    event.message.speakerId == s.streamingSpeakerId
-                                ) {
-                                    s.copy(
-                                        messages = messages,
-                                        streamingSpeakerId = null,
-                                        streamingSpeakerName = "",
-                                        streamingText = "",
-                                    )
-                                } else {
-                                    s.copy(messages = messages)
-                                }
-                            }
-                        }
-                        is GroupTurnEvent.SpeakerStarted -> {
-                            pendingDelta.setLength(0)
-                            lastFlushNs = 0L
-                            _state.update { s ->
-                                s.copy(
-                                    streamingSpeakerId = event.speakerId,
-                                    streamingSpeakerName = event.speakerName,
-                                    streamingText = "",
-                                )
-                            }
-                        }
-                        is GroupTurnEvent.SpeakerDelta -> {
-                            pendingDelta.append(event.delta)
-                            val now = System.nanoTime()
-                            if (pendingDelta.length >= 240 || now - lastFlushNs >= DELTA_FLUSH_INTERVAL_NS) {
-                                flushDelta(event.speakerId)
-                            }
-                        }
-                    }
-                }
-                if (result == null) {
-                    _state.update {
-                        it.copy(
-                            running = false, streamingSpeakerId = null, streamingSpeakerName = "", streamingText = "",
-                            notice = "群组不存在或已被删除。",
-                        )
-                    }
-                } else {
-                    _state.update {
-                        it.copy(
-                            group = result.group,
-                            messages = result.messages,
-                            running = false,
-                            streamingSpeakerId = null,
-                            streamingSpeakerName = "",
-                            streamingText = "",
-                            notice = result.stoppedReason,
-                        )
-                    }
-                }
-            } catch (e: CancellationException) {
-                val group = runCatching { store.group(groupId) }.getOrNull()
-                val messages = runCatching { store.messages(groupId) }.getOrDefault(_state.value.messages)
-                _state.update {
-                    it.copy(
-                        group = group ?: it.group,
-                        messages = messages,
-                        running = false,
-                        streamingSpeakerId = null,
-                        streamingSpeakerName = "",
-                        streamingText = "",
-                        notice = "已停止本轮。",
-                    )
-                }
-            } catch (e: Throwable) {
-                _state.update {
-                    it.copy(
-                        running = false,
-                        streamingSpeakerId = null,
-                        streamingSpeakerName = "",
-                        streamingText = "",
-                        notice = e.message?.take(300) ?: "发送失败。",
-                    )
-                }
+            var next: String? = firstText
+            while (next != null) {
+                next = runTurn(groupId, next, rosterNames)
             }
         }
-        return true
+    }
+
+    /** Runs one user turn; returns the next queued message when the loop should continue. */
+    private suspend fun runTurn(groupId: String, text: String, rosterNames: Map<String, String>): String? {
+        _state.update {
+            it.copy(streamingSpeakerId = null, streamingSpeakerName = "", streamingText = "")
+        }
+        // Coalesce fast stream deltas: publishing every token churns the whole chat
+        // screen's Compose state; 60ms / 240 chars keeps streaming smooth.
+        val pendingDelta = StringBuilder()
+        var lastFlushNs = 0L
+        fun flushDelta(speakerId: String) {
+            if (pendingDelta.isEmpty()) return
+            val chunk = pendingDelta.toString()
+            pendingDelta.setLength(0)
+            lastFlushNs = System.nanoTime()
+            _state.update { s ->
+                if (s.streamingSpeakerId == speakerId) s.copy(streamingText = s.streamingText + chunk) else s
+            }
+        }
+        fun nextQueued(): String? {
+            if (_state.value.group?.status != GroupStatus.ACTIVE) return null
+            val next = queue.poll() ?: return null
+            _state.update { it.copy(queued = queue.snapshot(), notice = null) }
+            return next
+        }
+        return try {
+            val result = orchestrator.sendUserMessage(groupId, text, rosterNames) { event ->
+                when (event) {
+                    is GroupTurnEvent.MessageAdded -> {
+                        pendingDelta.setLength(0)
+                        _state.update { s ->
+                            val messages = if (s.messages.any { it.id == event.message.id }) s.messages
+                            else s.messages + event.message
+                            if (event.message.role == GroupMessage.ROLE_AGENT &&
+                                event.message.speakerId == s.streamingSpeakerId
+                            ) {
+                                s.copy(
+                                    messages = messages,
+                                    streamingSpeakerId = null,
+                                    streamingSpeakerName = "",
+                                    streamingText = "",
+                                )
+                            } else {
+                                s.copy(messages = messages)
+                            }
+                        }
+                    }
+                    is GroupTurnEvent.SpeakerStarted -> {
+                        pendingDelta.setLength(0)
+                        lastFlushNs = 0L
+                        _state.update { s ->
+                            s.copy(
+                                streamingSpeakerId = event.speakerId,
+                                streamingSpeakerName = event.speakerName,
+                                streamingText = "",
+                            )
+                        }
+                    }
+                    is GroupTurnEvent.SpeakerDelta -> {
+                        pendingDelta.append(event.delta)
+                        val now = System.nanoTime()
+                        if (pendingDelta.length >= 240 || now - lastFlushNs >= DELTA_FLUSH_INTERVAL_NS) {
+                            flushDelta(event.speakerId)
+                        }
+                    }
+                }
+            }
+            if (result == null) {
+                queue.clear()
+                _state.update {
+                    it.copy(
+                        queued = emptyList(),
+                        running = false, streamingSpeakerId = null, streamingSpeakerName = "", streamingText = "",
+                        notice = "群组不存在或已被删除。",
+                    )
+                }
+                null
+            } else {
+                _state.update {
+                    it.copy(
+                        group = result.group,
+                        messages = result.messages,
+                        running = result.stoppedReason == null,
+                        streamingSpeakerId = null,
+                        streamingSpeakerName = "",
+                        streamingText = "",
+                        notice = result.stoppedReason,
+                    )
+                }
+                // A round that stopped for a reason (budget, empty reply, error) does
+                // not silently start the next queued message; it stays queued and the
+                // next manual send resumes draining it.
+                val next = if (result.stoppedReason == null) nextQueued() else null
+                // The update above optimistically kept `running` true for a continued
+                // loop; clear it when the queue is drained and the loop will exit.
+                if (next == null) _state.update { it.copy(running = false) }
+                next
+            }
+        } catch (e: CancellationException) {
+            val group = runCatching { store.group(groupId) }.getOrNull()
+            val messages = runCatching { store.messages(groupId) }.getOrDefault(_state.value.messages)
+            _state.update {
+                it.copy(
+                    group = group ?: it.group,
+                    messages = messages,
+                    running = false,
+                    streamingSpeakerId = null,
+                    streamingSpeakerName = "",
+                    streamingText = "",
+                    notice = "已停止本轮。",
+                )
+            }
+            null
+        } catch (e: Throwable) {
+            _state.update {
+                it.copy(
+                    running = false,
+                    streamingSpeakerId = null,
+                    streamingSpeakerName = "",
+                    streamingText = "",
+                    notice = e.message?.take(300) ?: "发送失败。",
+                )
+            }
+            null
+        }
     }
 
     fun stop() {
+        queue.clear()
+        _state.update { it.copy(queued = emptyList()) }
         turnJob?.cancel()
         turnJob = null
     }
@@ -238,6 +299,7 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
         val groupId = _state.value.groupId
         val job = turnJob
         turnJob = null
+        queue.clear()
         viewModelScope.launch(Dispatchers.IO) {
             job?.cancelAndJoin()
             val updated = runCatching {
@@ -252,6 +314,7 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
                     streamingSpeakerId = null,
                     streamingSpeakerName = "",
                     streamingText = "",
+                    queued = emptyList(),
                     notice = "群组已暂停。",
                 )
             }

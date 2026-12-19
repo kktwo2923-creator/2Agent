@@ -275,7 +275,8 @@ private fun HomeGroupRow(
                     Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(statusColor))
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        "${group.status.label} · ${group.routing.label} · ${group.members.size} 人 · " +
+                        "${if (group.status == GroupStatus.PAUSED) "待你恢复" else group.status.label} · " +
+                            "${group.routing.label} · ${group.members.size} 人 · " +
                             formatGroupTokens(group.spentTotalTokens) + " tokens",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
