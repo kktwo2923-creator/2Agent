@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -87,6 +87,9 @@ import com.openminis.app.agent.groups.GroupTaskStatus
 import com.openminis.app.data.model.SubAgentDefinition
 import com.openminis.app.ui.components.glassTopBarColors
 import com.openminis.app.ui.theme.ChatColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -260,8 +263,22 @@ fun AgentGroupChatScreen(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                items(state.messages, key = { it.id }) { message ->
-                                    GroupMessageBubble(message, group, state.rosterNames)
+                                itemsIndexed(state.messages, key = { _, message -> message.id }) { index, message ->
+                                    val previous = state.messages.getOrNull(index - 1)
+                                    val roundChanged = previous == null || previous.round != message.round
+                                    if (roundChanged && message.round > 0) {
+                                        RoundDivider(message.round)
+                                    }
+                                    GroupMessageBubble(
+                                        message = message,
+                                        group = group,
+                                        names = state.rosterNames,
+                                        // Same speaker, same round, back to back: the header was just shown.
+                                        grouped = !roundChanged &&
+                                            previous?.role == GroupMessage.ROLE_AGENT &&
+                                            message.role == GroupMessage.ROLE_AGENT &&
+                                            previous.speakerId == message.speakerId,
+                                    )
                                 }
                                 if (streaming) {
                                     item(key = "streaming") {
@@ -384,62 +401,76 @@ private fun GroupSummaryBar(
     onClick: () -> Unit,
 ) {
     val done = group.tasks.count { it.status == GroupTaskStatus.DONE }
-    val lead = groupLeadName(group, names)
-    val memberText = group.members.joinToString("、") { member ->
-        names[member.agentId] ?: member.agentId
-    }
     val budget = group.budget.sanitized()
     val usageText = buildString {
         append("任务 $done/${group.tasks.size} · ${formatGroupTokens(group.spentTotalTokens)}")
         when {
             budget.totalTokens != null -> append("/${formatGroupTokens(budget.totalTokens)}")
-            budget.dailyTokens != null -> append("（今日 ${formatGroupTokens(group.spentTodayTokens)}/${formatGroupTokens(budget.dailyTokens)}）")
+            budget.dailyTokens != null ->
+                append("（今日 ${formatGroupTokens(group.spentTodayTokens)}/${formatGroupTokens(budget.dailyTokens)}）")
         }
         append(" tokens")
     }
+    // One compact strip instead of a four-line block: the transcript is the room's
+    // content, and the seat avatars already identify the members.
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                Icons.Outlined.Flag,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.size(8.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            GroupAvatarCluster(group.members, names, 28.dp, ringColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            Spacer(Modifier.size(10.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     group.goal.ifBlank { "未设置群目标（点击设置）" },
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     usageText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    (if (lead != null) "主持：$lead · " else "") + "成员：$memberText",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    group.members.forEach { member ->
-                        GroupAvatar(member, names[member.agentId] ?: member.agentId, 22.dp)
-                    }
-                }
             }
+            Icon(
+                Icons.Outlined.Flag,
+                contentDescription = "群目标与用量",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
+
+@Composable
+private fun RoundDivider(round: Int) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(10.dp),
+        ) {
+            Text(
+                "第 $round 轮",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+private fun messageClock(epochMs: Long): String =
+    if (epochMs <= 0L) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(epochMs))
 
 private val AVATAR_EMOJIS = listOf("", "🧠", "🛠️", "🔍", "🧪", "📝", "🎨", "🧭", "⚖️", "🚀")
 
@@ -526,10 +557,15 @@ private fun GroupMessageBubble(
     message: GroupMessage,
     group: AgentGroup,
     names: Map<String, String>,
+    grouped: Boolean = false,
 ) {
     when (message.role) {
         GroupMessage.ROLE_USER -> {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Surface(
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -550,6 +586,11 @@ private fun GroupMessageBubble(
                         )
                     }
                 }
+                Text(
+                    messageClock(message.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         GroupMessage.ROLE_AGENT -> {
@@ -559,66 +600,75 @@ private fun GroupMessageBubble(
             val member = group.members.firstOrNull { it.agentId == message.speakerId }
             val role = member?.role.orEmpty()
             val mentionNames = group.members.mapNotNull { names[it.agentId] }
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    GroupAvatar(member, name, 28.dp)
-                    Spacer(Modifier.size(6.dp))
-                    Text(
-                        name,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (message.modelLabel.isNotBlank()) {
+            // Avatar gutter + content column, the messenger layout: a continuation of the
+            // same speaker keeps the gutter empty so a burst reads as one turn.
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.TopCenter) {
+                    if (!grouped) GroupAvatar(member, name, 32.dp)
+                }
+                Spacer(Modifier.size(8.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    if (!grouped) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                name,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                messageClock(message.createdAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
+                        val subtitle = listOfNotNull(
+                            role.takeIf { it.isNotBlank() },
+                            message.modelLabel.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                        if (subtitle.isNotEmpty()) {
+                            Text(
+                                subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = if (grouped) RoundedCornerShape(16.dp)
+                        else RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp),
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                highlightMentions(message.text, mentionNames, ChatColors.link, underline = false),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.widthIn(max = 460.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                    if (message.tokens > 0 || message.costUsd > 0.0) {
                         Text(
-                            " · ${message.modelLabel}",
+                            buildString {
+                                if (message.tokens > 0) append("${message.tokens} tokens")
+                                if (message.costUsd > 0.0) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append(String.format(java.util.Locale.US, "$%.4f", message.costUsd))
+                                }
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.padding(start = 4.dp),
                         )
                     }
-                }
-                if (role.isNotBlank()) {
-                    Text(
-                        role,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp),
-                ) {
-                    SelectionContainer {
-                        Text(
-                            highlightMentions(message.text, mentionNames, ChatColors.link, underline = false),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                        )
-                    }
-                }
-                if (message.tokens > 0 || message.costUsd > 0.0) {
-                    Text(
-                        buildString {
-                            if (message.tokens > 0) append("${message.tokens} tokens")
-                            if (message.costUsd > 0.0) {
-                                if (isNotEmpty()) append(" · ")
-                                append(String.format(java.util.Locale.US, "\$%.4f", message.costUsd))
-                            }
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
                 }
             }
         }
@@ -650,38 +700,51 @@ private fun StreamingBubble(
 ) {
     val member = group.members.firstOrNull { it.agentId == speakerId }
     val role = member?.role.orEmpty()
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-        GroupAvatar(member, speakerName.ifBlank { "成员" }, 28.dp)
-        Spacer(Modifier.size(6.dp))
-        Text(
-            speakerName.ifBlank { "成员" },
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.SemiBold,
-        )
+    val name = speakerName.ifBlank { "成员" }
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.TopCenter) {
+            GroupAvatar(member, name, 32.dp)
         }
-        if (role.isNotBlank()) {
-            Text(
-                role,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp),
+        Spacer(Modifier.size(8.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Text(
-                if (text.isEmpty()) "正在思考…" else "$text▍",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "正在发言…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+            }
+            if (role.isNotBlank()) {
+                Text(
+                    role,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp),
+            ) {
+                Text(
+                    if (text.isEmpty()) "正在思考…" else "$text▍",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.widthIn(max = 460.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
         }
     }
 }
