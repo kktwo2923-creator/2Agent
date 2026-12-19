@@ -66,6 +66,10 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var turnJob: Job? = null
+
+    /** Identity of the live turn loop; a cancelled loop that wakes late must not write over a newer one. */
+    @Volatile
+    private var turnToken: Any? = null
     private var savingSettings = false
     private val queue = GroupMessageQueue()
 
@@ -79,14 +83,16 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
         // wipe the live streaming state of a turn that is still in flight.
         val current = _state.value
         if (current.groupId == groupId && (current.running || turnJob?.isActive == true)) return
-        if (current.groupId.isNotEmpty() && current.groupId != groupId) {
+        val staleJob = if (current.groupId.isNotEmpty() && current.groupId != groupId) {
             // A retained ViewModel opening a different room must not let the old
             // room's turn keep writing its messages into the new room's state.
-            turnJob?.cancel()
-            turnJob = null
+            turnToken = null
             queue.clear()
-        }
+            turnJob.also { turnJob = null }
+        } else null
         viewModelScope.launch(Dispatchers.IO) {
+            // Wait for the old loop to unwind before loading the new room.
+            staleJob?.cancelAndJoin()
             val roster = runCatching { repo.subAgents }.getOrDefault(emptyList())
             val names = roster.associate { it.id to it.name }
             val modelGroups = runCatching {
@@ -148,6 +154,8 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
         val rosterNames = snapshot.rosterNames.ifEmpty {
             snapshot.roster.associate { it.id to it.name }
         }
+        val token = Any()
+        turnToken = token
         _state.update {
             it.copy(
                 running = true,
@@ -160,13 +168,19 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
         turnJob = viewModelScope.launch(Dispatchers.IO) {
             var next: String? = firstText
             while (next != null) {
-                next = runTurn(groupId, next, rosterNames)
+                next = runTurn(groupId, next, rosterNames, token)
             }
         }
     }
 
     /** Runs one user turn; returns the next queued message when the loop should continue. */
-    private suspend fun runTurn(groupId: String, text: String, rosterNames: Map<String, String>): String? {
+    private suspend fun runTurn(
+        groupId: String,
+        text: String,
+        rosterNames: Map<String, String>,
+        token: Any,
+    ): String? {
+        if (turnToken !== token) return null
         _state.update {
             it.copy(streamingSpeakerId = null, streamingSpeakerName = "", streamingText = "")
         }
@@ -231,6 +245,9 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
+            // stop() / pause() / a room switch may have retired this loop while the
+            // call was in flight; a stale result must not clobber the new state.
+            if (turnToken !== token) return null
             if (result == null) {
                 queue.clear()
                 _state.update {
@@ -263,6 +280,7 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
                 next
             }
         } catch (e: CancellationException) {
+            if (turnToken !== token) return null
             val group = runCatching { store.group(groupId) }.getOrNull()
             val messages = runCatching { store.messages(groupId) }.getOrDefault(_state.value.messages)
             _state.update {
@@ -278,6 +296,7 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             null
         } catch (e: Throwable) {
+            if (turnToken !== token) return null
             _state.update {
                 it.copy(
                     running = false,
@@ -292,8 +311,21 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stop() {
+        // Retire the loop before cancelling it: its catch block then skips state
+        // writes, so a message sent right after Stop starts a fresh loop without a
+        // late "已停止本轮" overwriting the new turn.
+        turnToken = null
         queue.clear()
-        _state.update { it.copy(queued = emptyList()) }
+        _state.update {
+            it.copy(
+                queued = emptyList(),
+                running = false,
+                streamingSpeakerId = null,
+                streamingSpeakerName = "",
+                streamingText = "",
+                notice = "已停止本轮。",
+            )
+        }
         turnJob?.cancel()
         turnJob = null
     }
@@ -306,6 +338,7 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
         val groupId = _state.value.groupId
         val job = turnJob
         turnJob = null
+        turnToken = null
         queue.clear()
         viewModelScope.launch(Dispatchers.IO) {
             job?.cancelAndJoin()
