@@ -79,6 +79,13 @@ class AgentGroupChatViewModel(app: Application) : AndroidViewModel(app) {
         // wipe the live streaming state of a turn that is still in flight.
         val current = _state.value
         if (current.groupId == groupId && (current.running || turnJob?.isActive == true)) return
+        if (current.groupId.isNotEmpty() && current.groupId != groupId) {
+            // A retained ViewModel opening a different room must not let the old
+            // room's turn keep writing its messages into the new room's state.
+            turnJob?.cancel()
+            turnJob = null
+            queue.clear()
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val roster = runCatching { repo.subAgents }.getOrDefault(emptyList())
             val names = roster.associate { it.id to it.name }
