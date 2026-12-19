@@ -442,7 +442,14 @@ private fun RoomStatePill(group: AgentGroup, running: Boolean, speakerName: Stri
                 modifier = Modifier.size(6.dp).clip(CircleShape).background(color),
             )
             Spacer(Modifier.size(4.dp))
-            Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
+            // Dot carries the state colour; text stays on the normal surface ink so
+            // the 11sp label keeps readable contrast on the 12% tint.
+            Text(
+                text,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
         }
     }
 }
