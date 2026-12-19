@@ -194,6 +194,54 @@ class AgentGroupFileStoreTest {
         }
     }
 
+    @Test fun lastMessageReadsOnlyTheTailAndSurvivesAColdStart() {
+        val dir = tempDir()
+        try {
+            val store = AgentGroupFileStore(dir)
+            val group = sampleGroup("tail")
+            store.save(group)
+            assertNull(store.lastMessage(group.id))
+
+            val first = GroupMessage(round = 1, role = GroupMessage.ROLE_USER, text = "开头")
+            val last = GroupMessage(round = 2, role = GroupMessage.ROLE_AGENT, speakerId = "a", speakerName = "主持", text = "最新一条")
+            store.appendMessage(group.id, first)
+            store.appendMessage(group.id, last)
+            // Warm cache and cold read agree.
+            assertEquals(last, store.lastMessage(group.id))
+            assertEquals(last, AgentGroupFileStore(dir).lastMessage(group.id))
+
+            // A log far larger than the tail window still yields the newest message even
+            // though the read starts in the middle of an earlier line.
+            val big = (1..400).map { GroupMessage(round = it, role = GroupMessage.ROLE_USER, text = "长".repeat(600) + it) }
+            store.replaceMessages(group.id, big)
+            val cold = AgentGroupFileStore(dir)
+            assertEquals(big.last(), cold.lastMessage(group.id))
+            assertTrue(File(dir, "messages-tail.json").length() > 64 * 1024)
+
+            // A truncated final line is skipped, not surfaced as a broken message.
+            File(dir, "messages-tail.json").appendText("{\"id\":\"cut")
+            assertEquals(big.last(), AgentGroupFileStore(dir).lastMessage(group.id))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun lastMessageFallsBackToTheLegacyArrayPath() {
+        val dir = tempDir()
+        try {
+            dir.mkdirs()
+            val legacy = listOf(
+                GroupMessage(round = 1, role = GroupMessage.ROLE_USER, text = "旧一"),
+                GroupMessage(round = 1, role = GroupMessage.ROLE_AGENT, speakerId = "a", speakerName = "主持", text = "旧二"),
+            )
+            File(dir, "messages-legacy-tail.json").writeText(AgentGroupCodec.encodeMessages(legacy))
+            val store = AgentGroupFileStore(dir)
+            assertEquals(legacy.last(), store.lastMessage("legacy-tail"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun ignoresCorruptForeignAndUnsafeFiles() {
         val dir = tempDir()
         try {

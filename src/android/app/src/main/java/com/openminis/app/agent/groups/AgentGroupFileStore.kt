@@ -105,6 +105,28 @@ class AgentGroupFileStore(private val dir: File) : AgentGroupStore {
         if (all.size <= MAX_MESSAGES) all.toList() else all.subList(all.size - MAX_MESSAGES, all.size).toList()
     }
 
+    /**
+     * Reads only the tail of the log, so a home-screen preview never parses (or caches)
+     * thousands of lines just to show the newest one.
+     */
+    override fun lastMessage(groupId: String): GroupMessage? = synchronized(lock) {
+        if (!safeId(groupId)) return null
+        messageCache[groupId]?.let { return it.lastOrNull() }
+        val file = messagesFile(groupId)
+        if (!file.isFile) return null
+        val tail = runCatching { readTail(file) }.getOrNull() ?: return null
+        if (tail.isBlank()) return null
+        if (tail.trimStart().startsWith("[")) {
+            // Legacy array: the full parse also migrates the file, so keep that path.
+            return loadMessages(groupId).lastOrNull()
+        }
+        // A tail read can start mid-line; a truncated line simply fails to decode and is skipped.
+        tail.lineSequence()
+            .filter { it.isNotBlank() }
+            .mapNotNull { AgentGroupCodec.decodeMessageLine(it) }
+            .lastOrNull()
+    }
+
     override fun appendMessage(groupId: String, message: GroupMessage) = synchronized(lock) {
         if (!safeId(groupId)) return
         val cached = loadMessages(groupId)
@@ -164,6 +186,17 @@ class AgentGroupFileStore(private val dir: File) : AgentGroupStore {
         }
         messageCache[groupId] = list
         return list
+    }
+
+    private fun readTail(file: File, maxBytes: Int = 64 * 1024): String {
+        val length = file.length()
+        val from = (length - maxBytes).coerceAtLeast(0L)
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            raf.seek(from)
+            val buffer = ByteArray((length - from).toInt())
+            raf.readFully(buffer)
+            return String(buffer, Charsets.UTF_8)
+        }
     }
 
     private fun appendLine(file: File, line: String) {

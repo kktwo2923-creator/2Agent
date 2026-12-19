@@ -22,6 +22,13 @@ interface AgentGroupStore {
 
     fun messages(groupId: String): List<GroupMessage>
 
+    /**
+     * Latest message of a room without materializing its whole transcript, for list
+     * previews. The default implementation is correct but O(n); file-backed stores
+     * override it with a tail read.
+     */
+    fun lastMessage(groupId: String): GroupMessage? = messages(groupId).lastOrNull()
+
     fun appendMessage(groupId: String, message: GroupMessage)
 
     fun replaceMessages(groupId: String, messages: List<GroupMessage>)
