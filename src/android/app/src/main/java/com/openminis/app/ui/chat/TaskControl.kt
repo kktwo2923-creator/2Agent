@@ -185,10 +185,13 @@ internal class TaskControl(
 
     fun network(gen: Long, text: String?) {
         if (!valid(gen)) return
-        if (!text.isNullOrBlank()) {
-            interruptedByNetwork = true
-            pause("网络发生中断，目标续跑已暂停。")
-        }
+        // A transient drop is not an immediate reason to stop a goal: the
+        // transport and the bounded auto-retry ladder reconnect on their own.
+        // Pausing here made task/goal mode fail on the very first dropped
+        // stream while plain chat kept retrying. The flag only blocks
+        // automatic continuation when a turn ends while still disconnected; a
+        // final failure pauses the goal through failed().
+        interruptedByNetwork = !text.isNullOrBlank()
         status.value = text
     }
     suspend fun report(gen:Long, args:JSONObject, title:String):ToolExecutionResult = gate.withLock {

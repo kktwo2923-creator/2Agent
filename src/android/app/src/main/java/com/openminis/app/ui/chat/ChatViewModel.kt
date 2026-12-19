@@ -13630,7 +13630,7 @@ class ChatViewModel(
             val extraGoalRequest = goalContinuation
             fun freshRecovery(): RecoveryContext? = if (managed) RecoveryContext(
                 onStatus = { taskControl.network(turnGen,it) }, observe = recoveryOptions.observe,
-                retry = recoveryOptions.retry && !goalContinuation, appContext = context.applicationContext,
+                retry = recoveryOptions.retry, appContext = context.applicationContext,
                 permitted = { liveTurn.isLive(turnGen) && (!extraGoalRequest ||
                     taskControl.active(turnGen) && _promptQueue.value.isEmpty() && appInForeground()) },
             ) else null
@@ -14478,8 +14478,11 @@ class ChatViewModel(
                     val actual = unwrapFlowException(e)
                     val managedInterruption = recovery?.handled == true || managedGoal ||
                         (interactive && !isHelper && actual is com.openminis.app.provider.openai.StreamDeliveryUnknown)
-                    val autoRetryProvider = managedInterruption && interactive && !isHelper && !managedGoal &&
-                        recoveryOptions.retry && !goalContinuation &&
+                    // Task/goal turns reconnect through the same bounded ladder as
+                    // normal turns (including host-resumed goal continuations):
+                    // task mode used to pause on the very first dropped stream.
+                    val autoRetryProvider = managedInterruption && interactive && !isHelper &&
+                        recoveryOptions.retry &&
                         retryAttempt < AUTO_RETRY_DELAYS_SEC.size &&
                         isAutoRetryableFailure(actual, recovery)
                     if (autoRetryProvider) {
