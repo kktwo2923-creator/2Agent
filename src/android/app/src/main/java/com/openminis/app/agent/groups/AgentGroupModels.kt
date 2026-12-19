@@ -75,16 +75,25 @@ data class GroupBudget(
     val totalUsd: Double? = null,
     val dailyUsd: Double? = null,
     val monthlyUsd: Double? = null,
+    /** Token ceilings, measured from provider-reported usage; null = unlimited. */
+    val totalTokens: Long? = null,
+    val dailyTokens: Long? = null,
+    val monthlyTokens: Long? = null,
 ) {
     /** Drops non-finite or non-positive values so a malformed limit cannot disable the guard. */
     fun sanitized(): GroupBudget = GroupBudget(
         totalUsd = totalUsd.positiveOrNull(),
         dailyUsd = dailyUsd.positiveOrNull(),
         monthlyUsd = monthlyUsd.positiveOrNull(),
+        totalTokens = totalTokens.positiveOrNull(),
+        dailyTokens = dailyTokens.positiveOrNull(),
+        monthlyTokens = monthlyTokens.positiveOrNull(),
     )
 }
 
 private fun Double?.positiveOrNull(): Double? = this?.takeIf { it.isFinite() && it > 0.0 }
+
+private fun Long?.positiveOrNull(): Long? = this?.takeIf { it > 0L }
 
 /**
  * One Agent Group. This is the durable room record; its messages live in a separate
@@ -110,6 +119,9 @@ data class AgentGroup(
     val spentTotalUsd: Double = 0.0,
     val spentTodayUsd: Double = 0.0,
     val spentMonthUsd: Double = 0.0,
+    val spentTotalTokens: Long = 0L,
+    val spentTodayTokens: Long = 0L,
+    val spentMonthTokens: Long = 0L,
     val dayKey: String = "",
     val monthKey: String = "",
     val createdAt: Long = System.currentTimeMillis(),
@@ -137,6 +149,10 @@ data class GroupMessage(
     val text: String,
     val mentions: List<String> = emptyList(),
     val costUsd: Double = 0.0,
+    /** Provider-reported input+output tokens for this reply (0 when unavailable). */
+    val tokens: Int = 0,
+    /** Short model label for the bubble, e.g. "gpt-5.4" or "claude-sonnet-4-5". */
+    val modelLabel: String = "",
     val createdAt: Long = System.currentTimeMillis(),
 ) {
     companion object {

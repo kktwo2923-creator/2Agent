@@ -103,6 +103,8 @@ object AgentGroupEngine {
         val budget = group.budget.sanitized()
         val today = if (dayKey == group.dayKey) group.spentTodayUsd else 0.0
         val month = if (monthKey == group.monthKey) group.spentMonthUsd else 0.0
+        val todayTokens = if (dayKey == group.dayKey) group.spentTodayTokens else 0L
+        val monthTokens = if (monthKey == group.monthKey) group.spentMonthTokens else 0L
         if (budget.totalUsd != null && group.spentTotalUsd >= budget.totalUsd) {
             return "已达群组总预算上限（$${budget.totalUsd}）。"
         }
@@ -112,18 +114,46 @@ object AgentGroupEngine {
         if (budget.monthlyUsd != null && month >= budget.monthlyUsd) {
             return "已达群组每月预算上限（$${budget.monthlyUsd}）。"
         }
+        if (budget.totalTokens != null && group.spentTotalTokens >= budget.totalTokens) {
+            return "已达群组总 token 预算上限（${budget.totalTokens} tokens）。"
+        }
+        if (budget.dailyTokens != null && todayTokens >= budget.dailyTokens) {
+            return "已达群组每日 token 预算上限（${budget.dailyTokens} tokens）。"
+        }
+        if (budget.monthlyTokens != null && monthTokens >= budget.monthlyTokens) {
+            return "已达群组每月 token 预算上限（${budget.monthlyTokens} tokens）。"
+        }
         return null
     }
 
-    /** Adds one speaker's usage; a new [dayKey]/[monthKey] resets that window first. */
-    fun charge(group: AgentGroup, costUsd: Double, dayKey: String, monthKey: String): AgentGroup {
+    /** Adds one speaker's USD usage; a new [dayKey]/[monthKey] resets that window first. */
+    fun charge(group: AgentGroup, costUsd: Double, dayKey: String, monthKey: String): AgentGroup =
+        chargeUsage(group, costUsd, tokens = 0, dayKey = dayKey, monthKey = monthKey)
+
+    /**
+     * Adds one speaker's usage. Both USD and provider-reported token counts are recorded;
+     * negative, NaN or infinite values are ignored so a malformed response cannot refund quota.
+     */
+    fun chargeUsage(
+        group: AgentGroup,
+        costUsd: Double,
+        tokens: Int,
+        dayKey: String,
+        monthKey: String,
+    ): AgentGroup {
         val cost = costUsd.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+        val used = tokens.coerceAtLeast(0).toLong()
         val today = if (dayKey == group.dayKey) group.spentTodayUsd else 0.0
         val month = if (monthKey == group.monthKey) group.spentMonthUsd else 0.0
+        val todayTokens = if (dayKey == group.dayKey) group.spentTodayTokens else 0L
+        val monthTokens = if (monthKey == group.monthKey) group.spentMonthTokens else 0L
         return group.copy(
             spentTotalUsd = group.spentTotalUsd + cost,
             spentTodayUsd = today + cost,
             spentMonthUsd = month + cost,
+            spentTotalTokens = group.spentTotalTokens + used,
+            spentTodayTokens = todayTokens + used,
+            spentMonthTokens = monthTokens + used,
             dayKey = dayKey,
             monthKey = monthKey,
             updatedAt = System.currentTimeMillis(),
@@ -308,6 +338,14 @@ object AgentGroupEngine {
         )
     }
 
+    fun removeTask(group: AgentGroup, taskId: String): AgentGroup {
+        require(group.tasks.any { it.id == taskId }) { "任务不存在。" }
+        return group.copy(
+            tasks = group.tasks.filterNot { it.id == taskId },
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
     private fun taskBoard(group: AgentGroup, roster: Map<String, String>): String {
         if (group.tasks.isEmpty()) return "（暂无任务）"
         return group.tasks.joinToString("\n") { task ->
@@ -447,8 +485,9 @@ object AgentGroupEngine {
                 message.speakerId?.let { displayName(it, roster) } ?: if (message.role == GroupMessage.ROLE_USER) "用户" else "成员"
             }
             val cost = if (message.costUsd > 0.0) " · $${"%.4f".format(java.util.Locale.US, message.costUsd)}" else ""
+            val tokens = if (message.tokens > 0) " · ${message.tokens} tokens" else ""
             appendLine()
-            appendLine("### $name$cost")
+            appendLine("### $name$cost$tokens")
             appendLine()
             appendLine(message.text.trim())
         }

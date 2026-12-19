@@ -36,6 +36,9 @@ object AgentGroupCodec {
         json.put("spentTotalUsd", group.spentTotalUsd)
         json.put("spentTodayUsd", group.spentTodayUsd)
         json.put("spentMonthUsd", group.spentMonthUsd)
+        json.put("spentTotalTokens", group.spentTotalTokens)
+        json.put("spentTodayTokens", group.spentTodayTokens)
+        json.put("spentMonthTokens", group.spentMonthTokens)
         json.put("dayKey", group.dayKey)
         json.put("monthKey", group.monthKey)
         json.put("createdAt", group.createdAt)
@@ -91,6 +94,9 @@ object AgentGroupCodec {
                 spentTotalUsd = json.optDouble("spentTotalUsd", 0.0).finiteNonNegative(),
                 spentTodayUsd = json.optDouble("spentTodayUsd", 0.0).finiteNonNegative(),
                 spentMonthUsd = json.optDouble("spentMonthUsd", 0.0).finiteNonNegative(),
+                spentTotalTokens = json.optLong("spentTotalTokens", 0L).coerceAtLeast(0L),
+                spentTodayTokens = json.optLong("spentTodayTokens", 0L).coerceAtLeast(0L),
+                spentMonthTokens = json.optLong("spentMonthTokens", 0L).coerceAtLeast(0L),
                 dayKey = json.optString("dayKey", ""),
                 monthKey = json.optString("monthKey", ""),
                 createdAt = json.getLong("createdAt"),
@@ -150,6 +156,9 @@ object AgentGroupCodec {
             safe.totalUsd?.let { put("totalUsd", it) }
             safe.dailyUsd?.let { put("dailyUsd", it) }
             safe.monthlyUsd?.let { put("monthlyUsd", it) }
+            safe.totalTokens?.let { put("totalTokens", it) }
+            safe.dailyTokens?.let { put("dailyTokens", it) }
+            safe.monthlyTokens?.let { put("monthlyTokens", it) }
         }
     }
 
@@ -160,7 +169,15 @@ object AgentGroupCodec {
             val value = json.getDouble(key)
             return value.takeIf { it.isFinite() && it > 0.0 }
         }
-        return GroupBudget(read("totalUsd"), read("dailyUsd"), read("monthlyUsd"))
+        fun readLong(key: String): Long? {
+            if (!json.has(key) || json.isNull(key)) return null
+            val value = json.getLong(key)
+            return value.takeIf { it > 0L }
+        }
+        return GroupBudget(
+            read("totalUsd"), read("dailyUsd"), read("monthlyUsd"),
+            readLong("totalTokens"), readLong("dailyTokens"), readLong("monthlyTokens"),
+        )
     }
 
     private fun encodeMessage(message: GroupMessage): JSONObject = JSONObject()
@@ -172,6 +189,8 @@ object AgentGroupCodec {
         .put("text", message.text)
         .put("mentions", JSONArray(message.mentions))
         .put("costUsd", message.costUsd)
+        .put("tokens", message.tokens)
+        .put("modelLabel", message.modelLabel)
         .put("createdAt", message.createdAt)
 
     private fun decodeMessage(json: JSONObject): GroupMessage? {
@@ -191,6 +210,8 @@ object AgentGroupCodec {
                 text = json.getString("text"),
                 mentions = mentions,
                 costUsd = cost,
+                tokens = json.optInt("tokens", 0).coerceAtLeast(0),
+                modelLabel = json.optString("modelLabel", ""),
                 createdAt = json.getLong("createdAt"),
             )
         } catch (_: Exception) {
