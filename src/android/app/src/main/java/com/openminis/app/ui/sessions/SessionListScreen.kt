@@ -1324,6 +1324,9 @@ fun SessionListScreen(
 
     Scaffold(
         topBar = {
+            // A Column so the 对话 / 群组 switcher sits under the bar instead of
+            // inside its 64dp title slot, where it overflowed and clipped.
+            Column {
             TopAppBar(
                 title = {
                     if (isSelecting) {
@@ -1344,35 +1347,6 @@ fun SessionListScreen(
                             )
                             // [FEAT-261021-07] Tailscale / proxy state; nothing when neither is set up.
                             NetworkStatusBadges(onOpen = onNetworkPageClick)
-                            // Compact tabs, not TextButtons: the TopAppBar has a fixed
-                            // 64dp height and a 48dp button row clipped the labels.
-                            Row(
-                                modifier = Modifier.padding(top = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                listOf("对话", "群组").forEachIndexed { index, label ->
-                                    val selected = homeTab == index
-                                    Text(
-                                        label,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(
-                                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                                else Color.Transparent,
-                                            )
-                                            .clickable {
-                                                if (index == 1 && homeTab != 1) exitSessionSearch()
-                                                homeTab = index
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
                         }
                     }
                 },
@@ -1507,6 +1481,43 @@ fun SessionListScreen(
                     scrolledContainerColor = Color.Transparent,
                 ),
             )
+            // iOS-style segmented pills under the bar. 42dp tall touch targets,
+            // full-width padding, selected segment filled with the brand colour.
+            if (!isSelecting) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf("对话", "群组").forEachIndexed { index, label ->
+                        val selected = homeTab == index
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+                                )
+                                .clickable {
+                                    if (index == 1 && homeTab != 1) exitSessionSearch()
+                                    homeTab = index
+                                }
+                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            }
         },
         // No default FAB — we draw dual FABs manually at bottom
         // [PAR-261028-08] Mark All as Read's Undo.
