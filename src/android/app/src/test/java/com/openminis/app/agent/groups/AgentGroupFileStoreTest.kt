@@ -226,6 +226,33 @@ class AgentGroupFileStoreTest {
         }
     }
 
+    @Test fun lastMessageSurvivesALastLineLargerThanTheTailWindow() {
+        val dir = tempDir()
+        try {
+            val store = AgentGroupFileStore(dir)
+            val group = sampleGroup("giant")
+            store.save(group)
+            // Every control char becomes a 6-byte \uXXXX JSON escape, pushing one
+            // full-length message's line well past the 64 KiB tail window.
+            val huge = GroupMessage(
+                round = 1, role = GroupMessage.ROLE_AGENT, speakerId = "a", speakerName = "主持",
+                text = "\u0001".repeat(AgentGroupLimits.MESSAGE_MAX),
+            )
+            val first = GroupMessage(round = 1, role = GroupMessage.ROLE_USER, text = "开头")
+            store.appendMessage(group.id, first)
+            store.appendMessage(group.id, huge)
+            val file = File(dir, "messages-giant.json")
+            val lastLine = file.readLines().last { it.isNotBlank() }
+            assertTrue(lastLine.toByteArray(Charsets.UTF_8).size > 64 * 1024)
+
+            // Cold store (no message cache) must still surface the newest message.
+            assertEquals(huge, AgentGroupFileStore(dir).lastMessage(group.id))
+            assertEquals(huge, store.lastMessage(group.id))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun lastMessageFallsBackToTheLegacyArrayPath() {
         val dir = tempDir()
         try {
