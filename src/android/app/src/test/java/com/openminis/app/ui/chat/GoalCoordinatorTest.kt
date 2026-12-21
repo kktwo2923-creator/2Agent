@@ -43,9 +43,18 @@ class GoalCoordinatorTest {
         control.begin(live,false,false)
         assertFalse(control.goalTool()); assertFalse(control.active(live))
     }
-    @Test fun networkWaitPausesAndDoesNotSpendExtra() = runBlocking {
+    @Test fun transientNetworkDropRecoversInsteadOfPausing() = runBlocking {
         start();report(1);control.network(live,"等待网络")
-        control.network(live,null);assertNull(control.reserve(live,true));assertEquals(0,control.goal.value?.used)
+        // A recoverable reconnect status leaves the goal active; clearing the
+        // status lets the turn hand off to the next auto-continuation.
+        assertEquals("active",control.goal.value?.status)
+        control.network(live,null)
+        assertEquals(1,control.reserve(live,true)?.used)
+        assertEquals("active",control.goal.value?.status)
+    }
+    @Test fun unrecoveredNetworkAtTurnEndPausesInsteadOfSpendingExtra() = runBlocking {
+        start();report(1);control.network(live,"等待网络")
+        assertNull(control.reserve(live,true));assertEquals(0,control.goal.value?.used)
         assertEquals("paused",control.goal.value?.status)
     }
     @Test fun userQueueWinsOverResume() = runBlocking {

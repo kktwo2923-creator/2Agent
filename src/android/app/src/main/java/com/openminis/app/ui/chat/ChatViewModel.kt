@@ -754,6 +754,10 @@ class ChatViewModel(
          * be retried automatically, bounded by AUTO_RETRY_DELAYS_SEC. Auth,
          * validation, rate-limit and TLS/certificate failures keep their
          * dedicated paths; a security failure must never be auto-replayed. */
+        internal fun safeRedial(
+            ctx: RecoveryContext?, draft: String?, hasOutput: Boolean, delayMs: Long,
+        ): Boolean = draft == null && !hasOutput && ctx?.canRedialUnsent(delayMs) == true
+
         internal fun isAutoRetryableFailure(
             error: Throwable,
             recovery: RecoveryContext? = null,
@@ -12074,8 +12078,11 @@ class ChatViewModel(
     }
 
 
+    private fun goalPermitted(gen: Long): Boolean = liveTurn.isLive(gen) &&
+        taskControl.active(gen) && _promptQueue.value.isEmpty() && appInForeground()
+
     private suspend fun dispatchBatch(
-        turn: Int, turnGen: Long, driver: CoreRun?, recovery: RecoveryContext?,
+        turn: Int, turnGen: Long, driver: CoreRun?, recovery: RecoveryContext?, goalBatch: Boolean,
         assistantId: String, allToolBlocks: MutableList<AssistantBlock>, accumulatedText: String,
         turnStartBlockIndex: Int, toolCalls: List<Triple<String,String,JSONObject>>,
         toolInputMap: Map<String,String>, toolInputChunkRings: MutableMap<String, MutableList<String>>,
@@ -12130,7 +12137,7 @@ class ChatViewModel(
         // MAX_CONCURRENT_TOOLS bounds the fan-out: native child processes and
         // WebView tabs both compete for a phone's scheduler, and an
         // unbounded turn could start a dozen shells at once.
-        if (recovery?.handled == true && toolCalls.size > 1 && toolCalls.any { it.second == com.openminis.app.agent.userask.UserAskPromptText.TOOL_NAME }) {
+        if ((recovery?.handled == true || goalBatch) && toolCalls.size > 1 && toolCalls.any { it.second == com.openminis.app.agent.userask.UserAskPromptText.TOOL_NAME }) {
             taskControl.pause("等待用户确认，不执行混合操作。")
             error("确认请求应单独发送，已阻止整批操作。")
         }
@@ -12482,7 +12489,12 @@ class ChatViewModel(
                     // partial output; a waiting delegation moves to the
                     // background (delegateDetach) and is not interrupted.
                     val isDelegation = name == com.openminis.app.agent.jobs.HelperRunner.TOOL_NAME
+                    // user_ask itself parks the goal; all other tools need a live goal,
+                    // including calls that waited behind another tool or a semaphore.
+                    val guardedGoalTool = goalBatch && name != com.openminis.app.agent.userask.UserAskPromptText.TOOL_NAME
+                    if (guardedGoalTool && !goalPermitted(turnGen)) throw CancellationException("Goal paused before claim")
                     if (guardedBatch) taskControl.claim(turnGen,id)
+                    if (guardedGoalTool && !goalPermitted(turnGen)) throw CancellationException("Goal paused before tool")
                     if (!liveTurn.isLive(turnGen)) throw CancellationException("Inactive tool batch")
                     val toolRun = foregroundTools.run(
                         id, name,
@@ -13627,14 +13639,16 @@ class ChatViewModel(
                 (recoveryOptions.retry || recoveryOptions.observe || recoveryOptions.checkpoint || managedGoal || taskControl.hasCheckpoint(turnGen)) &&
                 (currentProvider as? com.openminis.app.provider.openai.OpenAIProvider)?.supportsRecoveryStream == true &&
                 !com.openminis.app.provider.openai.OpenAIProvider.isCodexImageModelId(currentProvider.model.id)
-            val extraGoalRequest = goalContinuation
+            // A done/blocked report may still get its text-only summary, never tools.
+            val goalSummary = goalWrapUp && !taskControl.active(turnGen)
+            fun allowedNow(): Boolean = liveTurn.isLive(turnGen) && (!managedGoal ||
+                (goalSummary && taskControl.canSummarize(turnGen) && _promptQueue.value.isEmpty() && appInForeground()) || goalPermitted(turnGen))
             fun freshRecovery(): RecoveryContext? = if (managed) RecoveryContext(
                 onStatus = { taskControl.network(turnGen,it) }, observe = recoveryOptions.observe,
-                retry = recoveryOptions.retry && !goalContinuation, appContext = context.applicationContext,
-                permitted = { liveTurn.isLive(turnGen) && (!extraGoalRequest ||
-                    taskControl.active(turnGen) && _promptQueue.value.isEmpty() && appInForeground()) },
+                retry = recoveryOptions.retry && !goalSummary, appContext = context.applicationContext,
+                permitted = { allowedNow() },
             ) else null
-            var recovery = freshRecovery()
+            val recovery = freshRecovery()
             if (managed) taskControl.startCall(turnGen)
             // Keep the per-collection state machine out of the outer suspend method.
             // One call per turn, same parent Job and dispatcher, no new retry owner.
@@ -13880,7 +13894,7 @@ class ChatViewModel(
                         // its first byte (1.2 s per 1000 tokens, up to 600 s).
                         (currentProvider as? com.openminis.app.provider.openai.OpenAIProvider)
                             ?.expectedPromptTokens = dispatchInputTokens
-                        if (goalContinuation && (!taskControl.active(turnGen) || _promptQueue.value.isNotEmpty() || !appInForeground())) throw CancellationException("Paused before goal continuation")
+                        if (!allowedNow()) throw CancellationException("Paused before goal continuation")
                         val requestFlow = currentProvider.streamMessage(
                             requestMessages,
                             loopSystemPrompt, dynamicMaxTokens(currentProvider, dispatchInputTokens),
@@ -14478,10 +14492,14 @@ class ChatViewModel(
                     val actual = unwrapFlowException(e)
                     val managedInterruption = recovery?.handled == true || managedGoal ||
                         (interactive && !isHelper && actual is com.openminis.app.provider.openai.StreamDeliveryUnknown)
-                    val autoRetryProvider = managedInterruption && interactive && !isHelper && !managedGoal &&
-                        recoveryOptions.retry && !goalContinuation &&
+                    // Reconnect only a confirmed pre-write drop; a received stream,
+                    // partial draft or unknown delivery must use the manual recovery path.
+                    val autoRetryProvider = managedInterruption && interactive && !isHelper &&
+                        recoveryOptions.retry &&
                         retryAttempt < AUTO_RETRY_DELAYS_SEC.size &&
-                        isAutoRetryableFailure(actual, recovery)
+                        isAutoRetryableFailure(actual, recovery) &&
+                        safeRedial(recovery, savedTextRow, turnTextSb.isNotEmpty() || toolCalls.isNotEmpty() ||
+                            attemptUsage != null || goalSummary, autoRetryDelaySec(retryAttempt,actual) * 1000L)
                     if (autoRetryProvider) {
                         val retryNumber = retryAttempt + 1
                         val delaySec = autoRetryDelaySec(retryAttempt, actual)
@@ -14520,8 +14538,16 @@ class ChatViewModel(
                         }
                         withContext(Dispatchers.Main) { clearInlineError() }
                         taskControl.network(turnGen, null)
-                        recovery = freshRecovery()
-                        if (managed) taskControl.startCall(turnGen)
+                        if (!allowedNow() || recovery?.approveRedial() != true) {
+                            _autoRetryAttempt.value = 0
+                            settleManagedFailure(turnGen,turn,recovery,actual,managedGoal,true,turnTextSb,
+                                allToolBlocks,turnStartBlockIndex,assistantId,accumulatedText)
+                            throw actual
+                        }
+                        // Same logical request: preserve the recovery slot and never
+                        // replace a row containing output. No old draft can pass safeRedial.
+                        lastCheckpoint = android.os.SystemClock.elapsedRealtime()
+                        checkpointChars = 0
                         resetFailedAttempt = true
                         turnTextSb.setLength(0)
                         lastFlushedLen = 0
@@ -15758,7 +15784,11 @@ class ChatViewModel(
                 loopExitedNormally = true
                 break
             }
-            dispatchBatch(turn, turnGen, driver, recovery, assistantId, allToolBlocks, accumulatedText,
+            if (managedGoal && !goalPermitted(turnGen)) {
+                taskControl.pause("目标状态已变化，本批工具未执行。")
+                throw CancellationException("Inactive goal batch")
+            }
+            dispatchBatch(turn, turnGen, driver, recovery, managedGoal, assistantId, allToolBlocks, accumulatedText,
                 turnStartBlockIndex, toolCalls, toolInputMap, toolInputChunkRings, assistantParts,
                 lastUsage, turnReasoningContent, turnStreamMs, savedTextRow, turnFinishReason, lastAttemptMs)
 

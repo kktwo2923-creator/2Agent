@@ -156,6 +156,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
@@ -195,6 +196,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -801,6 +803,9 @@ fun SessionListScreen(
     val configLoaded by providerRepository.configLoaded.collectAsState()
     val scope = rememberCoroutineScope()
     val isDark = ChatColors.isDark
+    var searchFocusRequestToken by remember { mutableIntStateOf(0) }
+    val homeFocusManager = LocalFocusManager.current
+    val homeKeyboardController = LocalSoftwareKeyboardController.current
 
     // [T-android-search-focus-sticky] When the user opens search but types
     // nothing (or only whitespace) and then navigates into a chat, the
@@ -817,6 +822,18 @@ fun SessionListScreen(
         }
     }
 
+    // Switching to 群组 removes the session search from composition. Clear the
+    // owner explicitly as well: AnimatedVisibility can otherwise leave the
+    // hidden field as the IME focus target during the exit animation.
+    fun exitSessionSearch() {
+        if (!viewModel.isSearchActive.value) return
+        viewModel.searchQuery.value = ""
+        viewModel.isSearchActive.value = false
+        viewModel.searchKeyboardOnReturn = null
+        homeFocusManager.clearFocus(force = true)
+        homeKeyboardController?.hide()
+    }
+
     // [T-android-new-chat-shortcut] Ctrl/⌘+F, raised at the split scaffold's
     // root so it fires from either pane. Opening the search is all that is
     // needed — the field takes focus on its own when it enters composition
@@ -827,8 +844,12 @@ fun SessionListScreen(
     // this screen recomposed into view after any earlier shortcut press.
     val searchRequests = com.openminis.app.ui.navigation.SessionSearchRequest.requests
     LaunchedEffect(Unit) {
-        searchRequests.drop(1).collect {
+        searchRequests.drop(1).collect { request ->
+            // Ctrl/⌘+F is the conversation search shortcut. The token also
+            // re-focuses an already visible field instead of merely setting
+            // the same Boolean again.
             viewModel.isSearchActive.value = true
+            searchFocusRequestToken = request
         }
     }
     // Wrapped navigation callbacks: run the search-collapse check first, then
@@ -1292,6 +1313,9 @@ fun SessionListScreen(
 
     Scaffold(
         topBar = {
+            // A Column so the 对话 / 群组 switcher sits under the bar instead of
+            // inside its 64dp title slot, where it overflowed and clipped.
+            Column {
             TopAppBar(
                 title = {
                     if (isSelecting) {
@@ -1446,6 +1470,7 @@ fun SessionListScreen(
                     scrolledContainerColor = Color.Transparent,
                 ),
             )
+            }
         },
         // No default FAB — we draw dual FABs manually at bottom
         // [PAR-261028-08] Mark All as Read's Undo.
@@ -2070,8 +2095,7 @@ fun SessionListScreen(
                     modelGroups = providerConfig.modelGroups,
                     onSearchToggle = {
                         if (isSearchActive) {
-                            viewModel.searchQuery.value = ""
-                            viewModel.isSearchActive.value = false
+                            exitSessionSearch()
                         } else {
                             viewModel.isSearchActive.value = true
                         }
@@ -2079,15 +2103,13 @@ fun SessionListScreen(
                     // [PAR-261117-01] A long press on the search button picks
                     // the mode and opens the search that way.
                     searchMode = viewModel.searchMode.collectAsState().value,
+                    focusRequestToken = searchFocusRequestToken,
                     onSearchModePicked = { mode ->
                         viewModel.setSearchMode(mode)
                         viewModel.isSearchActive.value = true
                     },
                     onSearchQueryChange = { viewModel.searchQuery.value = it },
-                    onSearchDismiss = {
-                        viewModel.searchQuery.value = ""
-                        viewModel.isSearchActive.value = false
-                    },
+                    onSearchDismiss = { exitSessionSearch() },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
@@ -2335,6 +2357,8 @@ private fun DualFabRow(
     backdrop: ChatBackdrop? = null,
     /** [PAR-261117-01] The mode in use (the field's placeholder) and a pick from the long-press menu. */
     searchMode: SessionSearchMode = SessionSearchMode.FULL_TEXT,
+    /** Incremented by Ctrl/⌘+F so an already-open field is focused again. */
+    focusRequestToken: Int = 0,
     onSearchModePicked: (SessionSearchMode) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -2349,9 +2373,10 @@ private fun DualFabRow(
     // combinations under edge-to-edge layouts).
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
-    LaunchedEffect(isSearchActive) {
+    LaunchedEffect(isSearchActive, focusRequestToken) {
+        if (!isSearchActive) return@LaunchedEffect
         val keyboardOnReturn = takeSearchKeyboardOnReturn()
-        if (isSearchActive && keyboardOnReturn != false) {
+        if (keyboardOnReturn != false) {
             // AnimatedVisibility runs a 200ms enter animation; the TextField
             // isn't attached to the composition tree until the first frame of
             // that animation lands. Yield once so requestFocus() targets a

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -89,6 +90,8 @@ fun SettingsScreen(
     onEnvVarsClick: () -> Unit = {},
     /** [T-net-android-phase2] Settings › Network › Network Routing. */
     onNetworkClick: () -> Unit = {},
+    /** Native message channels bridged through a trusted gateway. */
+    onChannelsClick: () -> Unit = {},
     /** [FEAT-261021-04] The other rows of the Network section. */
     onTailscaleClick: () -> Unit = {},
     onProxiesClick: () -> Unit = {},
@@ -333,6 +336,14 @@ fun SettingsScreen(
                     selected = selectedRow == "Network",
                 )
                 SettingsItem(
+                    icon = Icons.Outlined.Forum,
+                    iconColor = Color(0xFF34C759),
+                    title = "消息渠道",
+                    subtitle = "QQ · 微信 · 飞书 · Telegram",
+                    onClick = onChannelsClick,
+                    selected = selectedRow == "Channels",
+                )
+                SettingsItem(
                     icon = Icons.Outlined.VpnLock,
                     iconColor = Color(0xFF5856D6),
                     title = stringResource(R.string.network_tailscale),
@@ -347,6 +358,15 @@ fun SettingsScreen(
                     subtitle = null,
                     onClick = onProxiesClick,
                     selected = selectedRow == "Proxies",
+                )
+                SettingsItem(
+                    icon = Icons.Outlined.Dns,
+                    iconColor = Color(0xFF007AFF),
+                    title = stringResource(R.string.network_container_dns),
+                    subtitle = null,
+                    onClick = onContainerDnsClick,
+                    selected = selectedRow == "ContainerDns",
+                    showDivider = false,
                 )
             }
 
@@ -699,4 +719,3 @@ private fun SettingsItem(
         }
     }
 }
-

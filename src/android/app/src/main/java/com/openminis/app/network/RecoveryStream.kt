@@ -172,8 +172,15 @@ internal class RecoveryStream(
             text(tail.visible)
             if (sawReasoning || reasoning.isNotEmpty()) send(LLMStreamChunk.ReasoningContent(reasoning.toString()))
         }
-        // Never let a successful-but-empty stream enter the VM's empty-turn nudge.
-        require(visible || verified.isNotEmpty() || reason == "content_filter" || reason == "refusal" || reason == "length")
+        // A provider may legally finish a turn after emitting reasoning only.
+        // In particular, Chat Completions relays can return a reasoning delta,
+        // finish_reason=stop and [DONE] without a visible content delta after a
+        // tool result. That is a complete stream, not a transport/protocol
+        // failure; let the VM's existing empty-turn policy decide what to do.
+        require(
+            visible || reasoning.isNotEmpty() || verified.isNotEmpty() ||
+                reason == "content_filter" || reason == "refusal" || reason == "length",
+        )
         for (call in verified) {
             currentCoroutineContext().ensureActive()
             send(LLMStreamChunk.ToolUseStart(call.id, call.name))
