@@ -10,7 +10,7 @@
 | FreeHand | 自主分步执行、按需整理上下文、关键进度和交付验证 | 本轮可以主动折叠或恢复旧的长工具结果；手动及宿主自动压缩用工作检查点模板 |
 | Pi | 读取项目规范和相关技能、定位代码、精确编辑、看差异和做验证 | 压缩保留源码路径、符号、版本、测试及阻塞项，区分构建与发布 |
 
-HostAgent 调度使用 Python FreeHand 0.1.5 runtime（上游 main `2316b72e`），Pi 使用 Node pi-agent-core 1.10.0。模型调用仍然只在 Android：`ChatViewModel.buildSystemPrompt()` 在人格与公共环境说明之间加入 `CorePrompts.section()`；后续保留动态技能、MCP、记忆及运行信息，OAuth 前缀独立处理。不会把完整提示、历史或用户密钥交给外部循环。`generateCompactSummary()` 选择对应的检查点指令；已有摘要仍是过往记录，不是自动恢复旧任务的授权。子代理不追加主聊天的专属指令或工具。
+HostAgent 调度使用 Python FreeHand 0.1.6 runtime（上游 main `e8dfbed`），Pi 使用 Node pi-agent-core 1.11.0。模型调用仍然只在 Android：`ChatViewModel.buildSystemPrompt()` 在人格与公共环境说明之间加入 `CorePrompts.section()`；后续保留动态技能、MCP、记忆及运行信息，OAuth 前缀独立处理。不会把完整提示、历史或用户密钥交给外部循环。`generateCompactSummary()` 选择对应的检查点指令；已有摘要仍是过往记录，不是自动恢复旧任务的授权。子代理不追加主聊天的专属指令或工具。
 
 ## FreeHand 上下文的实际能力
 
@@ -22,6 +22,6 @@ HostAgent 调度使用 Python FreeHand 0.1.5 runtime（上游 main `2316b72e`）
 
 ## 上游依据
 
-- [Microsoft FreeHand v0.1.5](https://github.com/microsoft/FreeHand/blob/50ffa8842478ff61982d1b2b543fe8486412566c/src/freehand/prompt.md) 的 prompt、进度与 compaction 模板，MIT；prompt Git blob `b4af8931f984fed93caad3b2d1dcc92b593b649a`。提示与模板来自 v0.1.5；运行时同步上游 main `2316b72e`（含 keep-alive 停滞超时、图像快照与传输修复，以及 Anthropic 长命令缓存保活、不完整图像校验、预算未知时停止、API key 校验），不再宣称与 tag 逐字节相同。旧 2Agent 分支中的 `prompt.md` 是另一个适配版，不能照用它的 Alpine、工具限制和可写 transcript 假设。
-- [Pi coding agent 1.10.0](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.10.0) 的 `dist/core/system-prompt.js`、read / edit / write 工具指南及压缩格式，MIT。发行包按 npm SHA-512 校验。保留执行原则，按安卓真实工具和权限改写，不假设装有完整 Pi CLI、桌面扩展或文档路径。许可见 `assets/cores/FREEHAND-LICENSE`、`assets/cores/THIRD_PARTY_NOTICES.md` 和 `tools/pi/pi.LICENSE`。
+- [Microsoft FreeHand v0.1.5](https://github.com/microsoft/FreeHand/blob/50ffa8842478ff61982d1b2b543fe8486412566c/src/freehand/prompt.md) 的 prompt、进度与 compaction 模板，MIT；prompt Git blob `b4af8931f984fed93caad3b2d1dcc92b593b649a`。提示与模板来自 v0.1.5；运行时同步上游 main `e8dfbed`（0.1.6 Preview：包含 keep-alive 停滞超时、图像快照与传输修复、跨地址 TCP 超时、拒绝重定向到非配置端点、invalid_prompt 不重试、压缩回退修复、预算未知时停止、API key 校验等），不再宣称与 tag 逐字节相同。旧 2Agent 分支中的 `prompt.md` 是另一个适配版，不能照用它的 Alpine、工具限制和可写 transcript 假设。
+- [Pi coding agent 1.11.0](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.11.0) 的 `dist/core/system-prompt.js`、read / edit / write 工具指南及压缩格式，MIT。发行包按 npm SHA-512 校验。保留执行原则，按安卓真实工具和权限改写，不假设装有完整 Pi CLI、桌面扩展或文档路径。许可见 `assets/cores/FREEHAND-LICENSE`、`assets/cores/THIRD_PARTY_NOTICES.md` 和 `tools/pi/pi.LICENSE`。
 - [Maple Code 参考版本](https://github.com/FengQiuFQ/Maple_Code/tree/f46198f93b214153d5f735037973fa02f7035ade) 的 `AgentChatInputBar`、`ChatMessageItem` 和 MIUIX 配色。以 2Agent 现有 Compose 组件重做绘制层，未拷贝品牌资产、引入新 UI 库或变更导航。24dp 输入框、柔和的焦点/录音描边、32dp 蓝色发送/停止圆面保留原 38dp 交互区域、浅深色中性气泡（22/4dp）。保留原有玻璃效果开关、低版本实色降级、上下文压力提示、消息搜索、长按和键盘操作。预览 HTML 只模拟颜色与状态，不是 APK 截图。

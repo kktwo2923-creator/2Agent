@@ -1138,7 +1138,7 @@
   "coreFiles": [
     {
       "path": "src/android/app/src/main/assets/agent-runtime/runtime.txt",
-      "sha256": "b4c6b29049f160145c802cb110fe05a7a565c44cbb811dbc15174654d23738f1"
+      "sha256": "88fc3bd3bd359afafdf59c1397991ea795979ddc21c183fef0e330d44b54d1be"
     },
     {
       "path": "src/android/app/src/main/assets/cores/FREEHAND-LICENSE",
@@ -1150,23 +1150,23 @@
     },
     {
       "path": "src/android/app/src/main/assets/cores/freehand.py",
-      "sha256": "107cbc04ef01f66f6826c7860e615007a283f53f952ad928085b37fa778e4d82"
+      "sha256": "be500c26a29fcd911e2cf07133fb6dbf3c836cdc318593c9cccf4e890136a139"
     },
     {
       "path": "src/android/app/src/main/assets/cores/pi.mjs",
-      "sha256": "02696cbddfe2e0799c9cdd5dc011bbfac9cc16f0f0bb992caba00290eea26432"
+      "sha256": "fca6b1da3506798919a3ff047329b64d1f3a8ae40a12035953218d47c4545ff2"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/__init__.py",
-      "sha256": "4ad91ae4d4b68c38a43e230996122ac3ab4ff1064be800fedd531f2d8320b803"
+      "sha256": "e688388c08cc741b93dedd051edc4b27dd8d8e4d1d0b39631d3663f503eae380"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/agent.py",
-      "sha256": "997fcfc12852d24c8ae5517fe3dff2a9cc229d8209483687edbcb713f4619842"
+      "sha256": "513f56ba131831a9474d2c02af7bdeb1dc21f0bce3c012f0abe6a60929081a34"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/auth.py",
-      "sha256": "78c6b7de40ef6d20244318ef923485a5199ae244ea80e6285c8a7e6e7b62ecb2"
+      "sha256": "00bbd16e7066ec7e93819c375765b461185c65c80630e36ed91ff7a3dfdc823d"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/calltrace.py",
@@ -1178,7 +1178,7 @@
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/imagefiles.py",
-      "sha256": "5fcc9c5d985aa6114426d548708493a32aad7730f35bf35f8bafb838b401c1a2"
+      "sha256": "42e0a539b2fb9f909334e4089eefa509e79af85f64121965a41a37a804aba68e"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/progress.py",
@@ -1186,11 +1186,23 @@
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/providers.py",
-      "sha256": "bb22709ab0576467ae815b8f488c5fc22e90c67ecee677e7ff412efd42eba88a"
+      "sha256": "99e73f8740b92fe4974ed8324181c65795612fadd7f5dd8d6755c1012a7147d5"
     },
     {
       "path": "src/android/app/src/main/assets/cores/runtime/shellenv.py",
-      "sha256": "05350892dd6ba03e971f3a09627491728dc404ef2c740a5a6212248aab5fdeff"
+      "sha256": "80b49150d0dba7741c0c07e270e4ac38be0a76b83c7a413d2de69c898b7a0e2c"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/runtime/osutil.py",
+      "sha256": "f639714a12a5e66df000433642f19c97dec2b4c99b8ad5f03c1e4c22cdcad848"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/runtime/tcp.py",
+      "sha256": "fc5ea86b52a34f981842d2065b4f8568d00b04ca613005e3dd8c36cca566caa0"
+    },
+    {
+      "path": "src/android/app/src/main/assets/cores/runtime/wsclient.py",
+      "sha256": "fc1dd7d5a73aee5b960837491671cdc01f7d452de5c810761e42df0ede7b1eb3"
     }
   ]
 }
