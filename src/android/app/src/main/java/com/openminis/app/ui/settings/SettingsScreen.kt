@@ -102,8 +102,6 @@ fun SettingsScreen(
     onMemoryClick: () -> Unit = {},
     /** [T-p2-agent-settings] Settings › Agents (delegation on/off), below Memory. */
     onAgentsClick: () -> Unit = {},
-    /** Agent Groups: multi-agent rooms sharing one goal / memo / task board. */
-    onAgentGroupsClick: () -> Unit = {},
     onAgentToolsClick: () -> Unit = {},
     // [T-mcp-integration-android] MCP Integrations page, listed directly below
     // Memory. Default no-op for callers that haven't wired the route yet.
@@ -231,14 +229,6 @@ fun SettingsScreen(
                     subtitle = stringResource(R.string.settings_agents_subtitle),
                     onClick = onAgentsClick,
                     selected = selectedRow == "Agents",
-                )
-                SettingsItem(
-                    icon = Icons.Outlined.Forum,
-                    iconColor = Color(0xFFAF52DE),
-                    title = "Agent 群组",
-                    subtitle = "多个子代理在群聊中协作，共享目标、备忘录与任务看板",
-                    onClick = onAgentGroupsClick,
-                    selected = selectedRow == "AgentGroups",
                 )
                 SettingsItem(
                     icon = Icons.Outlined.Storefront,

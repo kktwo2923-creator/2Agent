@@ -191,10 +191,6 @@ object Routes {
     const val MEMORY = "memory"
     /** [T-p2-agent-settings] Settings › Agents. */
     const val AGENTS = "agents"
-    /** Agent Groups list and one group room. */
-    const val AGENT_GROUPS = "agent_groups"
-    const val AGENT_GROUP_CHAT = "agent_group/{groupId}"
-    fun agentGroupChat(groupId: String) = "agent_group/${android.net.Uri.encode(groupId)}"
     // [T-sub-agents-v1] The roster the main model delegates to by name.
     const val SUB_AGENTS = "sub_agents"
     const val SUB_AGENT_DETAIL = "sub_agent/{agentId}"
@@ -1622,24 +1618,6 @@ fun AppNavigation(
             com.openminis.app.ui.settings.SubAgentsScreen(
                 onBack = { navController.safePopBackStack() },
                 onOpen = { id -> navController.navigate("sub_agent/$id") },
-            )
-        }
-
-        composable(Routes.AGENT_GROUPS) {
-            com.openminis.app.ui.groups.AgentGroupsScreen(
-                onBack = { navController.safePopBackStack() },
-                onOpen = { id -> navController.safeNavigate(Routes.agentGroupChat(id)) },
-            )
-        }
-
-        composable(
-            Routes.AGENT_GROUP_CHAT,
-            arguments = listOf(navArgument("groupId") { type = NavType.StringType }),
-        ) { entry ->
-            val groupId = entry.arguments?.getString("groupId").orEmpty()
-            com.openminis.app.ui.groups.AgentGroupChatScreen(
-                groupId = groupId,
-                onBack = { navController.safePopBackStack() },
             )
         }
 

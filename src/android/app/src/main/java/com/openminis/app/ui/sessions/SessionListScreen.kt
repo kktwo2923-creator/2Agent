@@ -704,10 +704,6 @@ fun SessionListScreen(
     onRootfsClick: () -> Unit = {},
     // [T-android-scheduled-tasks-design] Entry to the scheduled-tasks list.
     onScheduledTasksClick: () -> Unit = {},
-    /** Home › 群组: open the group manager (templates / create / delete). */
-    onAgentGroupsClick: () -> Unit = {},
-    /** Home › 群组: open one group room. */
-    onOpenAgentGroup: (String) -> Unit = {},
     /**
      * [FEAT-261126-02] Long-press > Schedule > <mode>: open the new-task editor
      * for that chat in that mode. Null hides the Schedule submenu.
@@ -807,15 +803,9 @@ fun SessionListScreen(
     val configLoaded by providerRepository.configLoaded.collectAsState()
     val scope = rememberCoroutineScope()
     val isDark = ChatColors.isDark
-    // Home tabs: conversations (default) and Agent Groups. Kept here so the
-    // tab survives list recomposition while a room is pushed on the outer host.
-    var homeTab by rememberSaveable { mutableStateOf(0) }
     var searchFocusRequestToken by remember { mutableIntStateOf(0) }
     val homeFocusManager = LocalFocusManager.current
     val homeKeyboardController = LocalSoftwareKeyboardController.current
-    // Selection mode belongs to the conversation list; never leave a selection
-    // toolbar hidden behind the group tab.
-    LaunchedEffect(isSelecting) { if (isSelecting) homeTab = 0 }
 
     // [T-android-search-focus-sticky] When the user opens search but types
     // nothing (or only whitespace) and then navigates into a chat, the
@@ -855,10 +845,9 @@ fun SessionListScreen(
     val searchRequests = com.openminis.app.ui.navigation.SessionSearchRequest.requests
     LaunchedEffect(Unit) {
         searchRequests.drop(1).collect { request ->
-            // Ctrl/⌘+F is the conversation search shortcut. If the user is on
-            // 群组, return to 对话 first; the token also re-focuses an already
-            // visible field instead of merely setting the same Boolean again.
-            if (homeTab != 0) homeTab = 0
+            // Ctrl/⌘+F is the conversation search shortcut. The token also
+            // re-focuses an already visible field instead of merely setting
+            // the same Boolean again.
             viewModel.isSearchActive.value = true
             searchFocusRequestToken = request
         }
@@ -1481,42 +1470,6 @@ fun SessionListScreen(
                     scrolledContainerColor = Color.Transparent,
                 ),
             )
-            // iOS-style segmented pills under the bar. 42dp tall touch targets,
-            // full-width padding, selected segment filled with the brand colour.
-            if (!isSelecting) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    listOf("对话", "群组").forEachIndexed { index, label ->
-                        val selected = homeTab == index
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
-                                )
-                                .clickable {
-                                    if (index == 1 && homeTab != 1) exitSessionSearch()
-                                    homeTab = index
-                                }
-                                .padding(horizontal = 18.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
             }
         },
         // No default FAB — we draw dual FABs manually at bottom
@@ -1534,9 +1487,8 @@ fun SessionListScreen(
             // onboarding flashes on top of existing user history. Mirrors
             // iOS `didInitialLoad` on ContentView. The transition is usually
             // sub-200ms, so no spinner.
-            if (homeTab == 0) {
-                val listBackdrop = rememberChatBackdrop()
-                if (isInitialLoadComplete) Column(modifier = Modifier.fillMaxSize()) {
+            val listBackdrop = rememberChatBackdrop()
+            if (isInitialLoadComplete) Column(modifier = Modifier.fillMaxSize()) {
                 // [T-search-folder-expand] A folder whose name matched is a result
                 // even with no member: the list shows it rather than "no results".
                 if (sessions.isEmpty() && !(searchResultsActive && folderBlocks.isNotEmpty())) {
@@ -2159,16 +2111,6 @@ fun SessionListScreen(
                     onSearchQueryChange = { viewModel.searchQuery.value = it },
                     onSearchDismiss = { exitSessionSearch() },
                     modifier = Modifier.align(Alignment.BottomCenter),
-                )
-            }
-            } else {
-                // Conversation and 群组 are mutually exclusive. Keeping the
-                // session list out of the composition prevents an empty group
-                // state from exposing the list rows or either FAB underneath.
-                com.openminis.app.ui.groups.AgentGroupsHomePane(
-                    onOpen = onOpenAgentGroup,
-                    onManage = onAgentGroupsClick,
-                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }

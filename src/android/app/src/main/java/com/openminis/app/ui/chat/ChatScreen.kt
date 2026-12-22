@@ -585,8 +585,6 @@ fun ChatScreen(
      *  management screen — wired to the "Edit" button on the model picker's
      *  Model Groups section header. */
     onModelGroupsClick: () -> Unit = {},
-    /** Agent Groups: multi-agent rooms sharing one goal / memo / task board. */
-    onOpenAgentGroups: () -> Unit = {},
     /** [T-android-picker-provider-edit] Open one provider instance's settings —
      *  wired to the edit button on each provider section of the model picker. */
     onEditProviderClick: (instanceId: String) -> Unit = {},
@@ -3633,11 +3631,6 @@ fun ChatScreen(
                                 text = { Text(goalMenuLabel(menuGoal)) },
                                 onClick = { showChatMenu = false; showGoal = true },
                                 leadingIcon = { MenuItemIcon(MenuSymbols.Flag) },
-                            )
-                            if (!viewModel.isHelper) DropdownMenuItem(
-                                text = { Text("Agent 群组") },
-                                onClick = { showChatMenu = false; onOpenAgentGroups() },
-                                leadingIcon = { MenuItemIcon(MenuSymbols.Forum) },
                             )
                             val selectedCore by viewModel.chatCore.collectAsState()
                             DropdownMenuItem(

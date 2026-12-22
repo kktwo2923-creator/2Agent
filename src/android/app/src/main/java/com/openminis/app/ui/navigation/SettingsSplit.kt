@@ -47,7 +47,6 @@ internal object SettingsSplit {
         "Appearance" to Routes.APPEARANCE,
         "AgentTools" to Routes.AGENT_TOOLS,
         "Agents" to Routes.AGENTS,
-        "AgentGroups" to Routes.AGENT_GROUPS,
         "Market" to Routes.MARKET,
         "Skills" to Routes.SKILLS,
         "Soul" to Routes.SOUL,
@@ -76,7 +75,7 @@ internal object SettingsSplit {
     private val ROW_BY_ROUTE: Map<String, String> = ROW_ROUTES.entries.associate { (row, route) -> route to row }
 
     /** Pages that take the whole window even under Settings: they are not settings pages. */
-    private val FULL_WIDTH_PREFIXES = listOf("terminal", "chat", "sessions", "agent_transcript", "agent_groups", "agent_group")
+    private val FULL_WIDTH_PREFIXES = listOf("terminal", "chat", "sessions", "agent_transcript")
 
     /**
      * With the back stack's routes, bottom first: null when the list is not
@@ -147,7 +146,6 @@ internal fun SettingsListPane(
         onTerminalClick = { navController.safeNavigate(Routes.terminal()) },
         onMemoryClick = row("Memory"),
         onAgentsClick = row("Agents"),
-        onAgentGroupsClick = row("AgentGroups"),
         onAgentToolsClick = row("AgentTools"),
         onMcpClick = row("Mcp"),
         onSoulClick = row("Soul"),
