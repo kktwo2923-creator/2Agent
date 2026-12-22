@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdio-only host adapter for FreeHand 0.1.5 runtime (upstream main 2316b72e). See FREEHAND-LICENSE.
+"""Stdio-only host adapter for FreeHand 0.1.6 runtime (upstream main e8dfbed). See FREEHAND-LICENSE.
 
 The unmodified Agent.run_turn is the scheduler. This entry point never starts
 FreeHand's filesystem session, built-in model transport, or shell executor.
@@ -76,7 +76,12 @@ class HostAgent(Agent):
         # defined so the unmodified Agent.run_turn stays on the in-memory path.
         self.h = Path.cwd()
         self.provider = HostChat()
-        self.meta = {'turn': 0, 'tool_calls': 0}
+        self.prompt = ''
+        self.transcript_sha, self.saved_len, self.saved_bytes = '', 0, 0
+        self.edited_pending, self.context_est, self.state_loaded = False, None, False
+        self.meta = {'turn': 0, 'tool_calls': 0, 'cost_usd': 0.0, 'cost_known': True,
+                     'last_context_tokens': 0, 'throttle_waits': 0, 'throttle_wait_s': 0.0,
+                     'bash_calls': 0, 'model_calls': 0}
         self.items, self.notes, self._inbox = [], [], []
         self._inbox_lock, self._cancel = threading.Lock(), threading.Event()
         self.observer = None
