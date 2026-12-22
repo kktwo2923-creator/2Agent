@@ -83,10 +83,7 @@ internal class TaskControl(
     private fun valid(gen: Long) = owner == gen && live(gen)
     private fun checkLive(gen: Long) { if (!valid(gen)) throw CancellationException("Obsolete task") }
     fun active(gen: Long) = valid(gen) && goalOwner == gen && goalState.value?.status == "active"
-    fun shouldWrap(gen:Long):Boolean {
-        val s = goalState.value ?: return false
-        return valid(gen) && (s.status != "active" || s.progress != initialProgress || s.evidence != initialEvidence)
-    }
+    fun shouldWrap(gen:Long):Boolean = false
     fun goalTool() = goalOwner?.let { active(it) } == true
     fun hasCheckpoint(gen: Long) = valid(gen) && storing
     fun requiresReview() = issue.value?.unknownTool == true
@@ -122,7 +119,6 @@ internal class TaskControl(
             saved.value = true; true
         } catch (e: CancellationException) { throw e } catch (_: Exception) {
             saved.value = false
-            pauseNow("进度写入失败，请核实后手动继续。")
             false
         }
     }
@@ -161,6 +157,11 @@ internal class TaskControl(
         check(!requiresReview()) { "有未确认的工具操作，请先核实。" }
         owner = gen; storing = checkpoint; interruptedByNetwork = false; uncertain = false
         issue.value = null; status.value = null
+        // A fresh user turn clears the display-only "blocked" flag so the goal
+        // can keep working after the user answers.
+        goalState.value?.let { g ->
+            if (g.status == "active" && g.blocked) goalState.value = g.copy(blocked = false, reason = "")
+        }
         goalOwner = gen.takeIf { interactive && goalState.value?.status == "active" }
         initialProgress = goalState.value?.progress.orEmpty()
         initialEvidence = goalState.value?.evidence.orEmpty()
@@ -200,21 +201,23 @@ internal class TaskControl(
         var next = try { GoalMode.update(before,args) } catch(e:IllegalArgumentException) {
             return@withLock ToolExecutionResult(e.message ?: "报告格式无效",false,toolTitle=title)
         }
-        if (next.status == "active" && !seen.add(next.evidence.trim())) next = GoalMode.pause(before,"证据重复，已暂停。")
         if (!active(gen) || !goalState.compareAndSet(before,next)) return@withLock ToolExecutionResult("目标已暂停，忽略过期报告。",false,toolTitle=title)
         val ok = write()
         ToolExecutionResult(when {
-            !ok -> "进展存储失败，请停止推进。"
-            next.status == "active" -> "已记录本轮进展。请直接总结当前结果，不再调用工具；是否续跑由宿主决定。"
+            !ok -> "展示信息保存失败，请继续正常工作，界面可能暂未更新。"
+            next.status == "active" && next.blocked -> next.reason + "（已显示在目标面板，等待用户处理。）"
+            next.status == "active" -> "已更新目标展示信息。请继续推进，无需等待。"
             else -> next.reason + " 请直接向用户说明，不要继续调用工具。"
         },ok,toolTitle=title)
     }
     suspend fun reserve(gen: Long, permitted: Boolean): GoalState? = gate.withLock {
         if (!active(gen)) return@withLock null
         val before = goalState.value ?: return@withLock null
-        val next = if (permitted && !interruptedByNetwork && !holdQueue && saved.value) {
-            GoalMode.afterReply(before,before.progress != initialProgress && before.evidence != initialEvidence)
-        } else GoalMode.pause(before,"有新消息、后台工作或未完成事项，请手动继续。")
+        // Not being able to auto-continue right now (new message, background,
+        // queue, network blip, blocked display hint) simply yields this round.
+        // The goal stays active and is never auto-paused here.
+        if (!permitted || before.blocked || interruptedByNetwork || holdQueue || !saved.value) return@withLock null
+        val next = GoalMode.afterReply(before, true)
         if (!goalState.compareAndSet(before,next)) return@withLock null
         if (!write() || !active(gen)) return@withLock null
         initialProgress = next.progress; initialEvidence = next.evidence
@@ -222,7 +225,6 @@ internal class TaskControl(
     }
     suspend fun finish(gen:Long, clean:Boolean) = gate.withLock {
         if (owner != gen) return@withLock
-        if (goalOwner == gen) pauseNow(if(clean) "本轮已结束。" else "运行中止，需手动恢复。")
         val previous = current
         if (clean && issue.value == null && current?.unknownTool != true) current = null
         else if (issue.value == null && current != null) {
@@ -249,7 +251,7 @@ internal class TaskControl(
     }
     suspend fun failed(gen:Long, phase:String, text:String):InterruptedCall = gate.withLock {
         checkLive(gen)
-        pause("连接或输出中断，请确认后继续。")
+        // Record the interruption checkpoint only; never auto-pause the goal.
         val base = current ?: InterruptedCall(turnId,serial,phase)
         var next = base.copy(phase=phase,chars=text.length)
         var textOk = true
