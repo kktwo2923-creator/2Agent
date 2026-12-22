@@ -10454,7 +10454,6 @@ class ChatViewModel(
             return SubmitOutcome.Rejected("review_required")
         }
         if (!headless) taskControl.releaseQueue()
-        if (_isStreaming.value && taskControl.goalTool()) taskControl.pause("有新输入，自动续跑已暂停。")
         val promptAttachments = PromptAttachments.of(ownsComposer = !headless, own = headlessAttachments, composer = _attachments.value)
         // [T-android-paste-mediaref] `[Pasted#N]` markers are NOT expanded here
         // any more.
@@ -12172,14 +12171,10 @@ class ChatViewModel(
         // WebView tabs both compete for a phone's scheduler, and an
         // unbounded turn could start a dozen shells at once.
         if (recovery?.handled == true && toolCalls.size > 1 && toolCalls.any { it.second == com.openminis.app.agent.userask.UserAskPromptText.TOOL_NAME }) {
-            taskControl.pause("等待用户确认，不执行混合操作。")
             error("确认请求应单独发送，已阻止整批操作。")
         }
         val guardedBatch = taskControl.hasCheckpoint(turnGen) && recovery?.handled == true &&
             toolCalls.none { it.second == com.openminis.app.agent.userask.UserAskPromptText.TOOL_NAME }
-        if (toolCalls.any { it.second == com.openminis.app.agent.userask.UserAskPromptText.TOOL_NAME }) {
-            taskControl.pause("需要用户输入或授权，已暂停目标。")
-        }
         val earlyRow = if (guardedBatch) {
             val earlyMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
             check(buildAssistantPartsJson(assistantParts,earlyMeta).length <= ChatRepository.MAX_MESSAGE_PARTS_JSON_LENGTH) { "工具参数过大，无法安全保存。" }
@@ -12709,7 +12704,6 @@ class ChatViewModel(
         // [T-tool-duration-persist] Each call's measured time rides with its result.
         val toolResultDbId = if (guardedBatch) taskControl.completeTools(turnGen,resultParts,blockMeta.mapValues { it.value.durationMs })
             else persistToolResultMessage(resultParts, blockMeta.mapValues { it.value.durationMs })
-        if (resultParts.any { it is AgentContentPart.ToolResult && it.isError }) taskControl.pause("工具未成功，自动续跑已暂停。")
         // [T-port-user-ask-recovery] Their questions are delivered: drop the records.
         com.openminis.app.agent.userask.UserAskCenter.markDelivered(
             resultParts.filterIsInstance<AgentContentPart.ToolResult>().map { it.id },
@@ -13069,7 +13063,6 @@ class ChatViewModel(
         for (turn in 0 until turnCap) {
             if (!liveTurn.isLive(turnGen)) throw CancellationException("Stopped before next request")
             if (goalContinuation && (!taskControl.active(turnGen) || _promptQueue.value.isNotEmpty() || !appInForeground())) {
-                taskControl.pause("有新消息或已切到后台，自动续跑暂停。")
                 loopExitedNormally = true
                 break
             }
@@ -13299,15 +13292,14 @@ class ChatViewModel(
             // request; measure them for this iteration (the helper wrap-up path
             // drops the tools) so the guards and the calibration pair see the
             // real fixed share.
-            val goalPrompt = if (taskControl.active(turnGen) && !taskControl.shouldWrap(turnGen))
+            val goalPrompt = if (taskControl.active(turnGen))
                 taskControl.goal.value?.let { GoalMode.prompt(it) }.orEmpty() else ""
             if (goalPrompt != previousGoalPrompt) {
                 val host = systemPromptFor(currentProvider, systemPrompt)
                 loopSystemPrompt = if (goalPrompt.isEmpty()) host else host.orEmpty() + "\n\n" + goalPrompt
                 previousGoalPrompt = goalPrompt
             }
-            val goalWrapUp = managedGoal && taskControl.shouldWrap(turnGen) && _promptQueue.value.isEmpty()
-            val fixedTools = if (helperWrapUpInjected || goalWrapUp) emptyList() else agentTools
+            val fixedTools = if (helperWrapUpInjected) emptyList() else agentTools
             if (measuredTools !== fixedTools || measuredPrompt !== loopSystemPrompt) {
                 contextFixedTokens = ContextSizeMeter.estimateFixedTokens(loopSystemPrompt, fixedTools)
                 measuredPrompt = loopSystemPrompt
@@ -13899,8 +13891,6 @@ class ChatViewModel(
                         lastSentImages = requestContext.diagnostics.sentImages
                         var requestMessages = requestContext.messages
                         goalReminder?.let { requestMessages = QueuedCallbackReminder.inject(requestMessages, it) }
-                        if (goalWrapUp) requestMessages = requestMessages + LLMMessage(LLMMessage.Role.USER,
-                            "<system-reminder>本轮工具阶段已结束。请只总结已核实的结果、依据或阻碍，不要再执行工具。是否继续由用户或宿主决定。</system-reminder>")
                         if (!helperWrapUpInjected) {
                             val reminder = callbackReminder ?: QueuedCallbackReminder.plan(_promptQueue.value)
                             if (reminder != null) {
@@ -13921,7 +13911,7 @@ class ChatViewModel(
                         // its first byte (1.2 s per 1000 tokens, up to 600 s).
                         (currentProvider as? com.openminis.app.provider.openai.OpenAIProvider)
                             ?.expectedPromptTokens = dispatchInputTokens
-                        if (goalContinuation && (!taskControl.active(turnGen) || _promptQueue.value.isNotEmpty() || !appInForeground())) throw CancellationException("Paused before goal continuation")
+                        if (goalContinuation && (!taskControl.active(turnGen) || _promptQueue.value.isNotEmpty() || !appInForeground())) throw CancellationException("Yielded before goal continuation")
                         val requestFlow = currentProvider.streamMessage(
                             requestMessages,
                             loopSystemPrompt, dynamicMaxTokens(currentProvider, dispatchInputTokens),
@@ -15154,11 +15144,6 @@ class ChatViewModel(
                 }
             }
 
-            if (goalWrapUp && toolCalls.isNotEmpty()) error("目标报告后收到新的工具，已拦截。")
-            if (managedGoal && toolCalls.any { it.second == GoalMode.NAME } && toolCalls.size != 1) {
-                taskControl.pause("目标报告必须单独提交，未执行混合批次。")
-                error("请单独报告目标进度，不要混合操作。")
-            }
             driver?.reply(turnText, toolCalls)
             // Build assistant contentParts for history
             val assistantParts = mutableListOf<AgentContentPart>()
@@ -15447,7 +15432,6 @@ class ChatViewModel(
                     stopReason = turnFinishReason,
                 )
                 if (isEmptyTurn && (managedGoal || recovery?.handled == true)) {
-                    taskControl.pause("本轮没有有效答复。")
                     markLiveInterruption()
                     _canResume.value = true
                     loopExitedNormally = true
@@ -15789,7 +15773,7 @@ class ChatViewModel(
                         goalReminder = GoalMode.continuation(reserve)
                         goalContinuation = true
                         _canResume.value = false
-                        taskControl.status.value = "目标续跑 · "+reserve.used+"/"+reserve.limit
+                        taskControl.status.value = "目标续跑 · 第 "+reserve.used+" 轮"
                         kotlinx.coroutines.delay(800)
                         kotlin.coroutines.coroutineContext.ensureActive()
                         taskControl.status.value = null
@@ -15799,7 +15783,7 @@ class ChatViewModel(
                             }
                             continue
                         }
-                        taskControl.pause("新消息或应用切到后台，续跑已暂停。")
+                        // Yield without changing goal status; the goal stays active.
                     }
                 }
                 if (turn == 0) generateSessionTitleIfNeeded()
@@ -15966,7 +15950,6 @@ class ChatViewModel(
                     null
                 }
                 if (handled != null) {
-                    taskControl.pause("有新的队列任务，已暂停目标。")
                     // [T-android-scheduled-resume-nudge] Owed only after a
                     // scheduled insert; a user follow-up decides for itself
                     // what happens to the interrupted task.

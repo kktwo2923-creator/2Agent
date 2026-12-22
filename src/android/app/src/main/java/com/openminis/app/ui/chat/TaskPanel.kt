@@ -14,9 +14,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-private fun label(s:GoalState) = when(s.status) {
-    "done" -> "模型报告已达成"
-    "paused" -> "目标已暂停"
+private fun label(s:GoalState) = when {
+    s.status == "done" -> "模型报告已达成"
+    s.status == "paused" -> "目标已暂停"
+    s.blocked -> "等待你的输入"
     else -> "目标进行中"
 }
 
@@ -27,7 +28,7 @@ internal fun activeTaskGoal(goal: GoalState?): GoalState? = goal?.takeIf { it.st
 
 /** The menu row says what the goal is doing without opening the sheet first. */
 internal fun goalMenuLabel(goal: GoalState?): String = when (goal?.status) {
-    "active" -> "目标模式 · 进行中 ${goal.used}/${goal.limit}"
+    "active" -> if (goal.blocked) "目标模式 · 等待输入" else "目标模式 · 进行中 ${goal.used} 轮"
     "paused" -> "目标模式 · 已暂停"
     "done" -> "目标模式 · 已达成"
     else -> "目标模式"
@@ -48,10 +49,11 @@ internal fun goalMenuLabel(goal: GoalState?): String = when (goal?.status) {
                 Icon(Icons.Outlined.Flag,null,Modifier.size(19.dp),tint=ChatFinish.accent())
                 Spacer(Modifier.width(9.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("${label(goal)} · 额外 ${goal.used}/${goal.limit} 轮",style=MaterialTheme.typography.labelMedium,color=ChatFinish.accent())
+                    Text("${label(goal)} · 已续跑 ${goal.used} 轮",style=MaterialTheme.typography.labelMedium,color=ChatFinish.accent())
                     Text(goal.target,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
-                    if (goal.progress.isNotBlank()) Text(
-                        goal.progress,
+                    val detail = if (goal.blocked && goal.reason.isNotBlank()) goal.reason else goal.progress
+                    if (detail.isNotBlank()) Text(
+                        detail,
                         maxLines=1,
                         overflow=TextOverflow.Ellipsis,
                         style=MaterialTheme.typography.bodySmall,
@@ -81,13 +83,12 @@ internal fun goalMenuLabel(goal: GoalState?): String = when (goal?.status) {
     val busy = streaming || compact || !ready
     var target by remember(vm,goal?.target) { mutableStateOf(goal?.target.orEmpty()) }
     var criteria by remember(vm,goal?.criteria) { mutableStateOf(goal?.criteria.orEmpty()) }
-    var limit by remember(vm,goal?.limit) { mutableIntStateOf(goal?.limit ?: 2) }
     var remove by remember { mutableStateOf(false) }
     val same = target.trim()==goal?.target && criteria.trim()==goal?.criteria
-    val exhausted = goal != null && same && goal.used >= limit && goal.used > 0
-    val canStart = !busy && target.isNotBlank() && pending == null && !exhausted && !(same && goal?.status=="done")
+    val canStart = !busy && target.isNotBlank() && pending == null && !(same && goal?.status=="done")
     fun save(now:Boolean) {
-        val next = if (same) goal!!.copy(limit=limit,status="active",reason="") else GoalMode.create(target,criteria,limit)
+        val next = if (same) goal!!.copy(status="active",reason="",blocked=false)
+            else GoalMode.create(target,criteria,0)
         vm.setChatGoal(next,now); dismiss()
     }
     AlertDialog(onDismissRequest=dismiss,icon={Icon(Icons.Outlined.Flag,null,tint=ChatFinish.accent())},title={Text("目标模式")}, text={
@@ -95,7 +96,7 @@ internal fun goalMenuLabel(goal: GoalState?): String = when (goal?.status) {
             if (goal != null) {
                 Surface(shape=RoundedCornerShape(12.dp), color=MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                        Text("${label(goal)} · 已续跑 ${goal.used}/${goal.limit}",color=ChatFinish.accent(),style=MaterialTheme.typography.labelMedium)
+                        Text("${label(goal)} · 已续跑 ${goal.used} 轮",color=ChatFinish.accent(),style=MaterialTheme.typography.labelMedium)
                         Text(goal.target,style=MaterialTheme.typography.bodyMedium)
                         if (goal.criteria.isNotBlank()) Text("验收条件：${goal.criteria}",style=MaterialTheme.typography.bodySmall)
                         if (goal.plan.isNotBlank()) {
@@ -110,12 +111,9 @@ internal fun goalMenuLabel(goal: GoalState?): String = when (goal?.status) {
             }
             OutlinedTextField(target,{target=it.take(1000)},enabled=!busy,label={Text("要达成什么？")},minLines=2,maxLines=6)
             OutlinedTextField(criteria,{criteria=it.take(600)},enabled=!busy,label={Text("验收条件（选填）")},maxLines=4)
-            Text("最多额外续跑 $limit 轮" + if (limit == 0) "（仅跟踪）" else "")
-            Slider(value=limit.toFloat(),onValueChange={limit=(it+.5f).toInt().coerceIn(0,10)},enabled=!busy,valueRange=0f..10f,steps=9)
-            Text("目标模式会由助手自动规划步骤、持续推进并汇报进展；断网时先自动重连重试，多次失败、达到上限、无新证据、等待确认或停止时暂停，重启后需手动恢复。每次续跑可能产生多次模型与工具用量。",style=MaterialTheme.typography.bodySmall)
+            Text("目标模式由助手自动规划步骤、持续推进，并把计划、进展、依据作为展示信息输出到这里的面板。任务不会因为轮数、无新进展、工具错误或断网而自动暂停；只有报告完成或你手动停止才会结束。每次续跑可能产生多次模型与工具用量。",style=MaterialTheme.typography.bodySmall)
             if (goal != null && !same) Text("修改目标或验收条件会新建目标，旧进展和额度将重置。")
             if (pending!=null) Text("请先处理待恢复的请求。",color=MaterialTheme.colorScheme.error)
-            if (exhausted) Text("次数已用尽。请提高上限，或结束本目标。",color=MaterialTheme.colorScheme.error)
             if (hasDraft) Text("已保留草稿，启用后请自行发送。")
             if (canStart && !hasDraft) TextButton(onClick={ save(false) }) { Text("仅启用，下次发送时生效") }
             if (goal != null && !busy) TextButton(onClick={ if(remove){vm.setChatGoal(null);dismiss()} else remove=true }) {
