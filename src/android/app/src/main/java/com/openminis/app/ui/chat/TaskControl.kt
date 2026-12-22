@@ -73,17 +73,12 @@ internal class TaskControl(
     @Volatile private var storing = false
     @Volatile var holdQueue = false
         private set
-    private var initialProgress = ""
-    private var initialEvidence = ""
-    private val seen = mutableSetOf<String>()
-    private var uncertain = false
     @Volatile private var interruptedByNetwork = false
     private var serial = 0
     private var turnId = ""
     private fun valid(gen: Long) = owner == gen && live(gen)
     private fun checkLive(gen: Long) { if (!valid(gen)) throw CancellationException("Obsolete task") }
     fun active(gen: Long) = valid(gen) && goalOwner == gen && goalState.value?.status == "active"
-    fun shouldWrap(gen:Long):Boolean = false
     fun goalTool() = goalOwner?.let { active(it) } == true
     fun hasCheckpoint(gen: Long) = valid(gen) && storing
     fun requiresReview() = issue.value?.unknownTool == true
@@ -155,7 +150,7 @@ internal class TaskControl(
     suspend fun begin(gen:Long, interactive:Boolean, checkpoint:Boolean) = gate.withLock {
         if (!live(gen)) throw CancellationException("Stopped")
         check(!requiresReview()) { "有未确认的工具操作，请先核实。" }
-        owner = gen; storing = checkpoint; interruptedByNetwork = false; uncertain = false
+        owner = gen; storing = checkpoint; interruptedByNetwork = false
         issue.value = null; status.value = null
         // A fresh user turn clears the display-only "blocked" flag so the goal
         // can keep working after the user answers.
@@ -163,10 +158,6 @@ internal class TaskControl(
             if (g.status == "active" && g.blocked) goalState.value = g.copy(blocked = false, reason = "")
         }
         goalOwner = gen.takeIf { interactive && goalState.value?.status == "active" }
-        initialProgress = goalState.value?.progress.orEmpty()
-        initialEvidence = goalState.value?.evidence.orEmpty()
-        seen.clear()
-        if (initialEvidence.isNotBlank()) seen.add(initialEvidence.trim())
         serial = 0; turnId = UUID.randomUUID().toString()
         if (current != null || goalOwner != null) {
             current = null
@@ -220,7 +211,6 @@ internal class TaskControl(
         val next = GoalMode.afterReply(before, true)
         if (!goalState.compareAndSet(before,next)) return@withLock null
         if (!write() || !active(gen)) return@withLock null
-        initialProgress = next.progress; initialEvidence = next.evidence
         next
     }
     suspend fun finish(gen:Long, clean:Boolean) = gate.withLock {
@@ -288,7 +278,6 @@ internal class TaskControl(
     suspend fun uncertain(gen:Long, id:String) = gate.withLock {
         checkLive(gen)
         val c = checkNotNull(current)
-        uncertain = true
         current = c.copy(tools=c.tools+(id to "unknown"))
         // Only record the uncertain outcome for display/checkpoints. The tool
         // result itself is returned to the model, which decides what to do next;

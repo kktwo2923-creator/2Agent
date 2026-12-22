@@ -14,10 +14,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-private fun label(s:GoalState) = when {
+private fun label(s:GoalState, running: Boolean = true) = when {
     s.status == "done" -> "模型报告已达成"
     s.status == "paused" -> "目标已暂停"
     s.blocked -> "等待你的输入"
+    !running -> "目标待续跑"
     else -> "目标进行中"
 }
 
@@ -28,7 +29,7 @@ internal fun activeTaskGoal(goal: GoalState?): GoalState? = goal?.takeIf { it.st
 
 /** The menu row says what the goal is doing without opening the sheet first. */
 internal fun goalMenuLabel(goal: GoalState?): String = when (goal?.status) {
-    "active" -> if (goal.blocked) "目标模式 · 等待输入" else "目标模式 · 进行中 ${goal.used} 轮"
+    "active" -> if (goal.blocked) "目标模式 · 等待输入" else "目标模式 · 已续跑 ${goal.used} 轮"
     "paused" -> "目标模式 · 已暂停"
     "done" -> "目标模式 · 已达成"
     else -> "目标模式"
@@ -49,7 +50,7 @@ internal fun goalMenuLabel(goal: GoalState?): String = when (goal?.status) {
                 Icon(Icons.Outlined.Flag,null,Modifier.size(19.dp),tint=ChatFinish.accent())
                 Spacer(Modifier.width(9.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("${label(goal)} · 已续跑 ${goal.used} 轮",style=MaterialTheme.typography.labelMedium,color=ChatFinish.accent())
+                    Text("${label(goal, working)} · 已续跑 ${goal.used} 轮",style=MaterialTheme.typography.labelMedium,color=ChatFinish.accent())
                     Text(goal.target,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
                     val detail = if (goal.blocked && goal.reason.isNotBlank()) goal.reason else goal.progress
                     if (detail.isNotBlank()) Text(
@@ -60,6 +61,7 @@ internal fun goalMenuLabel(goal: GoalState?): String = when (goal?.status) {
                         color=MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (!working && issue == null) TextButton(onClick={ vm.resumeChatGoal() }) { Text("继续") }
                 TextButton(onClick={ vm.pauseChatGoal() }) { Text("暂停") }
             }
             if (status != null || issue != null) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -96,7 +98,7 @@ internal fun goalMenuLabel(goal: GoalState?): String = when (goal?.status) {
             if (goal != null) {
                 Surface(shape=RoundedCornerShape(12.dp), color=MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                        Text("${label(goal)} · 已续跑 ${goal.used} 轮",color=ChatFinish.accent(),style=MaterialTheme.typography.labelMedium)
+                        Text("${label(goal, streaming)} · 已续跑 ${goal.used} 轮",color=ChatFinish.accent(),style=MaterialTheme.typography.labelMedium)
                         Text(goal.target,style=MaterialTheme.typography.bodyMedium)
                         if (goal.criteria.isNotBlank()) Text("验收条件：${goal.criteria}",style=MaterialTheme.typography.bodySmall)
                         if (goal.plan.isNotBlank()) {
@@ -111,7 +113,7 @@ internal fun goalMenuLabel(goal: GoalState?): String = when (goal?.status) {
             }
             OutlinedTextField(target,{target=it.take(1000)},enabled=!busy,label={Text("要达成什么？")},minLines=2,maxLines=6)
             OutlinedTextField(criteria,{criteria=it.take(600)},enabled=!busy,label={Text("验收条件（选填）")},maxLines=4)
-            Text("目标模式由助手自动规划步骤、持续推进，并把计划、进展、依据作为展示信息输出到这里的面板。任务不会因为轮数、无新进展、工具错误或断网而自动暂停；只有报告完成或你手动停止才会结束。每次续跑可能产生多次模型与工具用量。",style=MaterialTheme.typography.bodySmall)
+            Text("目标模式由助手自动规划步骤、持续推进，并把计划、进展、依据作为展示信息输出到这里的面板。任务不会因为轮数、无新进展、工具错误或断网而自动暂停；只有报告完成或你手动停止才会结束。它不会自动产生费用上限，请留意已续跑轮数，可随时暂停。",style=MaterialTheme.typography.bodySmall)
             if (goal != null && !same) Text("修改目标或验收条件会新建目标，旧进展和额度将重置。")
             if (pending!=null) Text("请先处理待恢复的请求。",color=MaterialTheme.colorScheme.error)
             if (hasDraft) Text("已保留草稿，启用后请自行发送。")

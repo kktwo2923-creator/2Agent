@@ -30,7 +30,6 @@ class GoalCoordinatorTest {
             assertEquals("active",control.goal.value?.status)
         }
         assertEquals(5,control.goal.value?.used)
-        assertFalse(control.shouldWrap(live))
     }
     @Test fun blockedReportYieldsWithoutPausingUntilProgressResumesIt() = runBlocking {
         start();report(1)

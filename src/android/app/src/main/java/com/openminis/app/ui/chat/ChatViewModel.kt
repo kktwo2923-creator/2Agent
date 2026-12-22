@@ -6702,6 +6702,12 @@ class ChatViewModel(
         if (_isStreaming.value) cancelStream(keepBackground = true)
         else viewModelScope.launch { taskControl.flush() }
     }
+    /** Resume an active goal that yielded (blocked, reload, background, queue). Never auto-fired on open. */
+    internal fun resumeChatGoal() {
+        val goal = taskControl.goal.value ?: return
+        if (goal.status != "active" || _isStreaming.value || taskControl.interrupted.value != null) return
+        sendMessage(if (goal.blocked || goal.progress.isNotBlank()) "继续当前目标，基于已核实的结果推进，勿重复已完成操作。" else goal.target)
+    }
     internal fun confirmRecovery(regenerate:Boolean, acknowledgeOnly:Boolean = false) {
         if (helperSessionOccupied || _isCompacting.value || !sessionLoaded.value || !resolvingTask.compareAndSet(false,true)) return
         val before = taskControl.interrupted.value
@@ -12613,6 +12619,16 @@ class ChatViewModel(
                     } else {
                         outputWithLoopWarning
                     }
+                    // An interrupted/timed-out side-effecting tool may already have run partway.
+                    // Tell the model explicitly (the host never pauses here) so it verifies state
+                    // before deciding whether to retry.
+                    val unknownOutcome = (result.timedOut || toolInterrupted) &&
+                        name !in setOf("file_read", "read_image", "memory_get", GoalMode.NAME, FreeHandContext.NAME)
+                    val outputForModel = if (unknownOutcome) {
+                        outputForLLM + "\n\n<system-reminder>This tool call ended with an unknown outcome " +
+                            "(timeout or interruption). It may have already started or partially completed. " +
+                            "Verify the actual state before retrying, especially for side-effecting operations.</system-reminder>"
+                    } else outputForLLM
 
                     val blockIdx = allToolBlocks.indexOfFirst { it.id == id }
                     if (blockIdx >= 0) {
@@ -12683,13 +12699,13 @@ class ChatViewModel(
                     // model would otherwise assume the args it emitted were the args
                     // that ran. Mirrors iOS ConcurrentTools.
                     val outputForLLMWithNote = if (truncationRepairTag != null) {
-                        outputForLLM + "\n\n<system-reminder>The argument stream for this call was " +
+                        outputForModel + "\n\n<system-reminder>The argument stream for this call was " +
                             "truncated in transit and auto-closed by the client (repair strategy: " +
                             "$truncationRepairTag) before execution. The arguments actually used may be " +
                             "incomplete — verify the result and re-issue the call with complete " +
                             "arguments if anything is missing.</system-reminder>"
                     } else {
-                        outputForLLM
+                        outputForModel
                     }
 
                     resultParts.add(ToolResultWrap.part(id, name, outputForLLMWithNote, result))
