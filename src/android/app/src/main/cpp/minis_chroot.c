@@ -28,6 +28,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifndef SYS_mount_setattr
+#define SYS_mount_setattr 442  /* Linux 5.12; older musl cross headers lack the macro */
+#endif
+
 #define CHECK(c) do { if (!(c)) _exit(125); } while (0)
 #define JOIN(b, ...) CHECK((unsigned)snprintf(b,sizeof(b),__VA_ARGS__) < sizeof(b))
 #define SHELL "/system/bin/sh"
