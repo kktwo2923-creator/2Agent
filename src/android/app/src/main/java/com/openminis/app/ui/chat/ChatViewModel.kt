@@ -12192,9 +12192,22 @@ class ChatViewModel(
             }
             val turnParts = buildTurnParts(allToolBlocks, turnStartBlockIndex, toolInputMap)
             val blockMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
-            persistAssistantTurn(turnParts, lastUsage, turnReasoningContent, blockMeta, assistantId, turnStreamMs, savedTextRow, lastAttemptMs)
+            val blockedAssistantRow = persistAssistantTurn(
+                turnParts, lastUsage, turnReasoningContent, blockMeta, assistantId, turnStreamMs, savedTextRow, lastAttemptMs,
+            )
+            if (blockedAssistantRow != null) {
+                val lastIdx = agentHistory.indexOfLast { it.role == LLMMessage.Role.ASSISTANT && it.dbMessageId == null }
+                if (lastIdx >= 0) agentHistory[lastIdx] = agentHistory[lastIdx].copy(dbMessageId = blockedAssistantRow)
+            }
             val resultRow = persistToolResultMessage(blockedParts, emptyMap())
             agentHistory.add(ToolResultWrap.historyMessage(blockedParts, resultRow))
+            // The cores are waiting for one result per tool call even when the
+            // host refused the batch; answer every call so the next request can
+            // carry the error back to the model.
+            for ((index, call) in toolCalls.withIndex()) {
+                driver?.claim(call.first)
+                driver?.result(call.first, listOf(blockedParts[index]))
+            }
             return
         }
         val guardedBatch = taskControl.hasCheckpoint(turnGen) && recovery?.handled == true &&

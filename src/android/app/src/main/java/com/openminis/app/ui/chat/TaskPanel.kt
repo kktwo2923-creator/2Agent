@@ -142,7 +142,7 @@ internal fun goalMenuLabel(goal: GoalState?): String = when (goal?.status) {
                 Text("有 ${item.tools.size} 项操作记录。请先检查实际状态。确认只解除待核实标记，不会自动发起请求或执行操作。")
             } else {
                 Text(if (regen) "保留原文，发起新请求从头撰写答案，可能产生额外用量。请先核实可能重复的操作。" else
-                    "继续生成会带上已有对话并发起新的请求，不是断点续传，可能产生额外用量。目标保持暂停。")
+                    "继续生成会带上已有对话并发起新的请求，不是断点续传，可能产生额外用量。目标状态保持不变。")
                 if (saving) Text("已保存当前检查点。",style=MaterialTheme.typography.bodySmall)
                 if (!regen && item.chars>0) TextButton(onClick={regen=true}) { Text("重新生成…") }
                 if (!regen) TextButton(onClick={vm.confirmRecovery(false,true)}) { Text("保留消息，不继续") }
