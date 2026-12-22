@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/*! @earendil-works/{pi-agent-core,pi-ai,pi-schema} 1.10.0 + host NDJSON adapter
+/*! @earendil-works/{pi-agent-core,pi-ai,pi-schema} 1.11.0 + host NDJSON adapter
 MIT License
 
 Copyright (c) 2026 Earendil Inc.
@@ -3201,6 +3201,8 @@ function mergeClientIdentity(...sources) {
       merged.attribution = source.attribution;
     if (source.version !== void 0)
       merged.version = source.version;
+    if (source.client !== void 0)
+      merged.client = source.client;
   }
   return merged;
 }
@@ -3215,7 +3217,7 @@ function getDefaultStreamFn() {
 }
 
 // node_modules/@earendil-works/pi-agent-core/dist/agent-loop.js
-var DEFAULT_AGENT_IDENTITY = { attribution: PI_ATTRIBUTION };
+var DEFAULT_AGENT_IDENTITY = { attribution: PI_ATTRIBUTION, client: "pi-agent-core" };
 async function runAgentLoop(prompts, context2, config, emit2, signal, streamFn) {
   const initialMessages = declareToolChanges(context2, prompts);
   const newMessages = [...initialMessages];
@@ -3577,7 +3579,7 @@ async function prepareToolCall(currentContext, assistantMessage, toolCall, confi
   if (!tool) {
     return {
       kind: "immediate",
-      result: createErrorToolResult(`Tool ${toolCall.name} not found`),
+      result: createErrorToolResult(config.missingToolError?.(toolCall) ?? `Tool ${toolCall.name} not found`),
       isError: true
     };
   }

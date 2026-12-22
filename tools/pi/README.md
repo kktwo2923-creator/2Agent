@@ -3,7 +3,7 @@
 应用已经包含打包后的 pi.mjs。只有修改调度桥时才需要在 Linux ARM64 主机重建，Node.js 22.19+，安装 npm 和 tar。从此目录执行：
 
 ~~~bash
-npm pack --ignore-scripts @earendil-works/pi-agent-core@1.10.0 @earendil-works/pi-ai@1.10.0 @earendil-works/pi-schema@1.10.0 esbuild@0.27.2 @esbuild/linux-arm64@0.27.2
+npm pack --ignore-scripts @earendil-works/pi-agent-core@1.11.0 @earendil-works/pi-ai@1.11.0 @earendil-works/pi-schema@1.11.0 esbuild@0.27.2 @esbuild/linux-arm64@0.27.2
 node build.mjs
 node ../bridge.test.mjs
 ~~~
