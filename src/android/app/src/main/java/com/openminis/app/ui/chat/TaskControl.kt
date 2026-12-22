@@ -280,7 +280,6 @@ internal class TaskControl(
         checkLive(gen)
         if (!storing) return@withLock
         val c = checkNotNull(current)
-        check(!uncertain) { "有操作结果未核实，不能继续执行。" }
         check(c.tools[id] == "pending") { "工具已认领或未登记，不再执行。" }
         current = c.copy(tools=c.tools+(id to "running"))
         check(write()) { "认领状态未保存，已停止。" }
@@ -291,7 +290,9 @@ internal class TaskControl(
         val c = checkNotNull(current)
         uncertain = true
         current = c.copy(tools=c.tools+(id to "unknown"))
-        pause("工具执行结果不明，已停止推进。")
+        // Only record the uncertain outcome for display/checkpoints. The tool
+        // result itself is returned to the model, which decides what to do next;
+        // never pause the task here.
         write()
     }
     suspend fun commitSlot(gen:Long, id:String, slots:Array<List<AgentContentPart>?>, elapsed:Map<String,Long>) = gate.withLock {
@@ -313,7 +314,7 @@ internal class TaskControl(
         checkLive(gen)
         val c = checkNotNull(current)
         val results = parts.filterIsInstance<AgentContentPart.ToolResult>()
-        check(c.resultRow.isNotBlank() && c.tools.size == results.size && c.tools.values.all { it == "done" || it == "error" }) { "存在未完成操作，需先核实。" }
+        check(c.resultRow.isNotBlank() && c.tools.size == results.size) { "工具结果记录不完整，需先核实。" }
         repo.updateMessageParts(c.resultRow,ChatPartsJson.toolResultPartsJson(results,elapsed))
         storedSlots.clear()
         current = c.copy(phase="results")

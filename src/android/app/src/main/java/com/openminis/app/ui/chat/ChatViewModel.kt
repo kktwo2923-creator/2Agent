@@ -12171,7 +12171,31 @@ class ChatViewModel(
         // WebView tabs both compete for a phone's scheduler, and an
         // unbounded turn could start a dozen shells at once.
         if (recovery?.handled == true && toolCalls.size > 1 && toolCalls.any { it.second == com.openminis.app.agent.userask.UserAskPromptText.TOOL_NAME }) {
-            error("确认请求应单独发送，已阻止整批操作。")
+            // Return the refusal as tool results so the model can split the
+            // batch and retry; never abort the task with a host error.
+            val blockedMsg = "确认请求必须单独发送：本批混合操作已取消。请先单独调用 user_ask，再重新发起其余操作。"
+            val blockedParts = mutableListOf<AgentContentPart>()
+            for ((id, name, _) in toolCalls) {
+                val idx = allToolBlocks.indexOfFirst { it.id == id }
+                if (idx >= 0) {
+                    val elapsed = (System.currentTimeMillis() - allToolBlocks[idx].startTimeMs).coerceAtLeast(0L)
+                    allToolBlocks[idx] = allToolBlocks[idx].copy(
+                        toolStatus = ToolBlockStatus.FAILED,
+                        content = blockedMsg,
+                        durationMs = elapsed,
+                    )
+                }
+                blockedParts.add(AgentContentPart.ToolResult(id = id, name = name, content = blockedMsg, isError = true))
+            }
+            withContext(Dispatchers.Main) {
+                updateAssistantMessage(assistantId, accumulatedText, true, allToolBlocks, isAwaitingModelResponse = true)
+            }
+            val turnParts = buildTurnParts(allToolBlocks, turnStartBlockIndex, toolInputMap)
+            val blockMeta = allToolBlocks.filter { it.kind == "tool_use" }.associateBy { it.id }
+            persistAssistantTurn(turnParts, lastUsage, turnReasoningContent, blockMeta, assistantId, turnStreamMs, savedTextRow, lastAttemptMs)
+            val resultRow = persistToolResultMessage(blockedParts, emptyMap())
+            agentHistory.add(ToolResultWrap.historyMessage(blockedParts, resultRow))
+            return
         }
         val guardedBatch = taskControl.hasCheckpoint(turnGen) && recovery?.handled == true &&
             toolCalls.none { it.second == com.openminis.app.agent.userask.UserAskPromptText.TOOL_NAME }
