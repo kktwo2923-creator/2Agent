@@ -44,6 +44,13 @@ class GoalCoordinatorTest {
         assertEquals(2,control.reserve(live,true)?.used)
         assertEquals("active",control.goal.value?.status)
     }
+    @Test fun toolFailureIsReturnedWithoutPausingTheGoal() = runBlocking {
+        start();report(1)
+        control.startCall(live)
+        val issue = control.failed(live,"tools","部分输出")
+        assertEquals("active",control.goal.value?.status)
+        assertTrue(issue.unknownTool || issue.phase == "tools")
+    }
     @Test fun staleCallbacksCannotReviveStoppedTask() = runBlocking {
         start(); report(1);control.stop();live++
         control.network(1L,"late")
