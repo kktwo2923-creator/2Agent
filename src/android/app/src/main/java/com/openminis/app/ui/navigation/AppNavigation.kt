@@ -150,6 +150,7 @@ object Routes {
     const val FILE_PREVIEW = "file_preview"
     const val ENV_VARS = "env_vars"
     const val NETWORK = "network"
+    const val CHANNELS = "channels"
     // [FEAT-261021-04] The other pages of Settings > Network.
     const val NETWORK_TAILSCALE = "network_tailscale"
     const val NETWORK_PROXIES = "network_proxies"
@@ -1386,6 +1387,10 @@ fun AppNavigation(
         }
         composable(Routes.CONTAINER_DNS) {
             com.openminis.app.ui.sandbox.ContainerDnsScreen(onBack = { navController.safePopBackStack() })
+        }
+
+        composable(Routes.CHANNELS) {
+            com.openminis.app.ui.settings.ChannelSettingsScreen(onBack = { navController.safePopBackStack() })
         }
 
         composable(Routes.ENV_VARS) {

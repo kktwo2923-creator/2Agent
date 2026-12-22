@@ -51,7 +51,22 @@ internal class RecoveryContext(
 
     @Synchronized fun remaining(): Long = WINDOW - (started?.let { clock() - it } ?: 0L)
 
-    /** The only permitted second collection is an explicitly authorised 429.
+    // Reuse one clock and one dial budget across the VM and the transport.
+    // An explicit failure before the first write is the only re-collectable drop.
+    @Synchronized fun canRedialUnsent(waitMs: Long = 0): Boolean =
+        handled && retry && !approved && definitelyUnsent && exchanges == 0 && !output &&
+            manualReason == UNSENT && retryAt == null && attempts in 1 until ATTEMPTS &&
+            dials < ATTEMPTS && waitMs >= 0 && remaining() > waitMs && permitted()
+
+    @Synchronized fun approveRedial(): Boolean {
+        if (!canRedialUnsent()) return false
+        manualReason = null
+        retryAt = clock()
+        approved = true
+        return true
+    }
+
+    /** An explicit 429 approval also uses the same budget.
      * Reserve it once, consume on entry and re-check time again before dial/write. */
     @Synchronized fun canRetryAfter(waitSeconds: Int): Boolean {
         val earliest = retryAt ?: return false

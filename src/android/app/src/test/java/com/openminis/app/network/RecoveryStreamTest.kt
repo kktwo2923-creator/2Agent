@@ -79,4 +79,26 @@ class RecoveryStreamTest {
         assertEquals(LLMStreamChunk.Text("kept"), chunks.last())
         notExecutable()
     }
+
+    @Test fun reasoningOnlyChatTurnWithStopAndDoneIsComplete() {
+        val reasoning = """{"choices":[{"delta":{"reasoning_content":"thinking"}}]}"""
+        val finish = """{"choices":[{"delta":{},"finish_reason":"stop"}]}"""
+        assertNull(run(true, reasoning, finish, "[DONE]"))
+        assertTrue(chunks.any { it == LLMStreamChunk.ThinkingDelta("thinking") })
+        assertTrue(chunks.any { it == LLMStreamChunk.ReasoningContent("thinking") })
+        assertEquals(LLMStreamChunk.Finished("stop"), chunks.last())
+    }
+
+    @Test fun emptyChatTurnWithoutReasoningStillFails() {
+        val finish = """{"choices":[{"delta":{},"finish_reason":"stop"}]}"""
+        assertNotNull(run(true, finish, "[DONE]"))
+        assertTrue(chunks.none { it is LLMStreamChunk.Finished })
+    }
+
+    @Test fun emptyReasoningFieldStillFails() {
+        val reasoning = """{"choices":[{"delta":{"reasoning_content":""}}]}"""
+        val finish = """{"choices":[{"delta":{},"finish_reason":"stop"}]}"""
+        assertNotNull(run(true, reasoning, finish, "[DONE]"))
+        assertTrue(chunks.none { it is LLMStreamChunk.Finished })
+    }
 }

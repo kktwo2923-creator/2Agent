@@ -90,6 +90,8 @@ fun SettingsScreen(
     onEnvVarsClick: () -> Unit = {},
     /** [T-net-android-phase2] Settings › Network › Network Routing. */
     onNetworkClick: () -> Unit = {},
+    /** Native message channels bridged through a trusted gateway. */
+    onChannelsClick: () -> Unit = {},
     /** [FEAT-261021-04] The other rows of the Network section. */
     onTailscaleClick: () -> Unit = {},
     onProxiesClick: () -> Unit = {},
@@ -342,6 +344,14 @@ fun SettingsScreen(
                     subtitle = null,
                     onClick = onNetworkClick,
                     selected = selectedRow == "Network",
+                )
+                SettingsItem(
+                    icon = Icons.Outlined.Forum,
+                    iconColor = Color(0xFF34C759),
+                    title = "消息渠道",
+                    subtitle = "QQ · 微信 · 飞书 · Telegram",
+                    onClick = onChannelsClick,
+                    selected = selectedRow == "Channels",
                 )
                 SettingsItem(
                     icon = Icons.Outlined.VpnLock,
@@ -719,4 +729,3 @@ private fun SettingsItem(
         }
     }
 }
-
