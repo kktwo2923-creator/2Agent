@@ -11,7 +11,7 @@ import org.junit.Test
 class GoalModeTest {
     private val goal = GoalMode.create("整理报告", "两份表均可读取", 2)
 
-    @Test fun creationChecksInputWithoutSilentlyChangingTheBudget() {
+    @Test fun creationChecksInputWithoutSilentlyChangingTheFields() {
         val longest = GoalMode.create("甲".repeat(1000), "乙".repeat(600), 10)
         assertEquals(10, longest.limit)
         assertEquals(GoalState("任务", "", 0), GoalMode.create(" 任务 ", " ", 0))
@@ -23,31 +23,25 @@ class GoalModeTest {
         assertThrows(IllegalArgumentException::class.java) { GoalMode.create("任务", "乙".repeat(601), 1) }
     }
 
-    @Test fun pausedBudgetCannotBeRefilledByResume() {
-        val spent = GoalMode.pause(goal.copy(used = 2), "用户停止")
-        val refused = GoalMode.resume(spent)
-        assertEquals("paused", refused.status)
-        assertEquals(2, refused.used)
-        assertTrue(refused.reason.contains("上限"))
-        assertEquals("paused", GoalMode.resume(refused.copy(limit = 11)).status)
-        val raised = GoalMode.resume(refused.copy(limit = 3))
-        assertEquals(goal.copy(limit = 3, used = 2), raised)
+    @Test fun resumeReopensExplicitlyPausedGoalRegardlessOfUsedRounds() {
+        val paused = GoalMode.pause(goal.copy(used = 99), "用户停止")
+        assertEquals(goal.copy(used = 99), GoalMode.resume(paused))
     }
 
     private fun report(progress: String = "第一张表已生成", evidence: String = "a.csv 回读 12 行", action: String = "progress") =
         JSONObject().put("action", action).put("progress", progress).put("evidence", evidence)
 
-    @Test fun reloadPreservesWorkAndBudgetButRequiresExplicitResume() {
-        val active = GoalMode.update(goal, report()).copy(used = 1)
+    @Test fun reloadKeepsActiveGoalActiveAndPreservesDisplayFields() {
+        val active = GoalMode.update(goal, report()).copy(used = 37)
         val loaded = requireNotNull(GoalMode.decode(GoalMode.encode(active)))
-        assertEquals("paused", loaded.status)
-        assertTrue(loaded.reason.isNotBlank())
+        assertEquals("active", loaded.status)
+        assertEquals(active, loaded)
         assertEquals(loaded, GoalMode.decode(GoalMode.encode(loaded)))
-        assertEquals(loaded, GoalMode.afterReply(loaded, true))
-        assertEquals(active, GoalMode.resume(loaded))
-        val last = requireNotNull(GoalMode.decode(GoalMode.encode(active.copy(used = 2))))
-        assertEquals("paused", GoalMode.resume(last).status)
-        assertEquals(2, last.used)
+        val blocked = GoalMode.update(active, JSONObject().put("action", "blocked").put("reason", "需要用户提供第二份数据"))
+        val loadedBlocked = requireNotNull(GoalMode.decode(GoalMode.encode(blocked)))
+        assertEquals("active", loadedBlocked.status)
+        assertTrue(loadedBlocked.blocked)
+        assertEquals("需要用户提供第二份数据", loadedBlocked.reason)
     }
 
     @Test fun invalidStoredStatesDoNotResetSpentRoundsOrBecomeDone() {
@@ -57,11 +51,14 @@ class GoalModeTest {
         assertNull(GoalMode.decode(missing.toString()))
         for ((key, value) in listOf(
             "target" to " ", "criteria" to false, "limit" to 11, "limit" to 2.5, "used" to -1,
-            "used" to 3, "used" to "0", "used" to 4294967296L, "status" to "other", "status" to "done",
+            "used" to 1_000_001, "used" to "0", "used" to 4294967296L, "status" to "other", "status" to "done",
             "progress" to "只有进展没有证据", "evidence" to JSONObject.NULL, "reason" to "长".repeat(601),
+            "blocked" to "yes",
         )) {
             assertNull(key, GoalMode.decode(JSONObject(raw).put(key, value).toString()))
         }
+        // used is no longer capped by the legacy limit field: rounds are unlimited.
+        assertEquals(3, GoalMode.decode(JSONObject(raw).put("used", 3).toString())?.used)
     }
 
     @Test fun reportRequiresTypedSubstantiveEvidenceAndCannotEditHostSettings() {
@@ -90,8 +87,9 @@ class GoalModeTest {
         assertEquals(plan, active.plan)
         val loaded = requireNotNull(GoalMode.decode(GoalMode.encode(active)))
         assertEquals(plan, loaded.plan)
-        val legacy = JSONObject(GoalMode.encode(goal)).apply { remove("plan") }
+        val legacy = JSONObject(GoalMode.encode(goal)).apply { remove("plan"); remove("blocked") }
         assertEquals("", GoalMode.decode(legacy.toString())?.plan)
+        assertFalse(requireNotNull(GoalMode.decode(legacy.toString())).blocked)
         assertThrows(IllegalArgumentException::class.java) {
             GoalMode.update(goal, report().put("plan", "步".repeat(1201)))
         }
@@ -110,53 +108,46 @@ class GoalModeTest {
         assertEquals("", GoalMode.continuation(done))
     }
 
-    @Test fun userInputPermissionCancellationAndErrorsCannotBeUndoneByLateReports() {
+    @Test fun blockedIsDisplayOnlyAndNeverPausesTheGoal() {
         val active = GoalMode.update(goal, report()).copy(used = 1)
         val reason = "需要用户提供第二份数据"
         val blocked = GoalMode.update(active, JSONObject().put("action", "blocked").put("reason", reason))
-        assertEquals(active.copy(status = "paused", reason = reason), blocked)
-        for (paused in listOf(blocked) + listOf("用户取消", "等待授权", "断网", "运行异常").map { GoalMode.pause(active, it) }) {
-            assertEquals("paused", paused.status)
-            assertEquals(paused, GoalMode.update(paused, report(action = "done")))
-            assertEquals(paused, GoalMode.update(paused, report()))
-            assertEquals(paused, GoalMode.afterReply(paused, true))
-            assertEquals("", GoalMode.prompt(paused))
-            assertEquals("", GoalMode.continuation(paused))
-            assertEquals(active, GoalMode.resume(paused))
-        }
+        assertEquals("active", blocked.status)
+        assertTrue(blocked.blocked)
+        assertEquals(reason, blocked.reason)
+        assertEquals(blocked, GoalMode.afterReply(blocked, true))
+        assertEquals("", GoalMode.continuation(blocked))
+        // A later progress/done report clears the display warning and keeps working.
+        val resumed = GoalMode.update(blocked, report("第二份表已收到", "b.csv 回读 20 行"))
+        assertEquals("active", resumed.status)
+        assertFalse(resumed.blocked)
+        assertEquals("", resumed.reason)
+        // Explicit user pause still protects against late model reports.
+        val paused = GoalMode.pause(active, "用户取消")
+        assertEquals(paused, GoalMode.update(paused, report()))
+        assertEquals(paused, GoalMode.update(paused, report(action = "done")))
+        assertEquals(active, GoalMode.resume(paused))
     }
 
-    @Test fun onlyNormalRepliesWithFreshProgressCanReserveOneOfTheExtraTurns() {
-        for (limit in 0..10) {
-            var active = goal.copy(limit = limit)
-            repeat(limit) { i ->
-                val reported = GoalMode.update(active, report("汇总第 $i 行", "清单.csv 第 $i 行可读"))
-                assertEquals(i, reported.used)
-                active = GoalMode.afterReply(reported, true)
-                assertEquals(i + 1, active.used)
-                assertEquals("active", active.status)
-                assertTrue(GoalMode.continuation(active).isNotBlank())
-            }
-            val last = GoalMode.update(active, report("已校对表格", "报告.csv 校对后剩 1 处错误"))
-            val paused = GoalMode.afterReply(last, true)
-            assertEquals("paused", paused.status)
-            assertEquals(limit, paused.used)
-            assertTrue(paused.reason.contains("上限"))
-            assertEquals("paused", GoalMode.resume(paused).status)
+    @Test fun roundsAreUnlimitedAndNeverPauseForExhaustionOrMissingProgress() {
+        var state = goal.copy(limit = 0)
+        repeat(25) { i ->
+            val reported = GoalMode.update(state, report("第 ${i + 1} 轮结果", "out/result-${i + 1}.txt 回读成功"))
+            state = GoalMode.afterReply(reported, true)
+            assertEquals(i + 1, state.used)
+            assertEquals("active", state.status)
+            assertTrue(GoalMode.continuation(state).isNotBlank())
         }
-    }
-
-    @Test fun unreportedProgressRephrasingOrReusedProofStopsImmediately() {
+        // No progress report, missing progress, or repeated text never pauses.
+        assertEquals(1, GoalMode.afterReply(goal, false).used)
+        assertEquals("active", GoalMode.afterReply(goal, false).status)
         val active = GoalMode.update(goal, report())
-        assertEquals("paused", GoalMode.afterReply(goal, false).status)
-        assertEquals("paused", GoalMode.afterReply(active, false).status)
-        assertEquals("paused", GoalMode.afterReply(goal, true).status)
-        for (args in listOf(report(), report("第一 张表已生成！", "已读取 13 行"), report("表格已整理", "A.CSV 回读 12 行。"))) {
-            val paused = GoalMode.update(active, args)
-            assertEquals("paused", paused.status)
-            assertEquals(active.progress, paused.progress)
-            assertEquals(0, GoalMode.afterReply(paused, true).used)
-        }
+        val repeated = GoalMode.update(active, report("第一 张表已生成！", "已读取 13 行"))
+        assertEquals("active", repeated.status)
+        assertEquals(active.progress, repeated.progress)
+        val repeatProof = GoalMode.update(active, report("表格已整理", "A.CSV 回读 12 行。"))
+        assertEquals("active", repeatProof.status)
+        assertFalse(repeatProof.blocked)
     }
 
     @Test fun endedOrPausedGoalsDoNotLeaveAStripAboveTheComposer() {
@@ -174,6 +165,7 @@ class GoalModeTest {
         val prompt = GoalMode.prompt(active)
         assertTrue(prompt.contains("goal_update"))
         assertTrue(prompt.contains("用户约束"))
+        assertFalse(prompt.contains("上限"))
         val reminder = GoalMode.continuation(GoalMode.afterReply(active, true))
         assertTrue(reminder.contains("授权") && reminder.contains("副作用"))
         for (text in listOf(prompt, reminder)) {

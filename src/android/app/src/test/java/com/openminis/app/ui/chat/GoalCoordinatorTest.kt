@@ -21,19 +21,28 @@ class GoalCoordinatorTest {
         assertTrue(control.configure(GoalMode.create("整理文档","检查每个文件",2)))
         control.begin(live,true,false)
     }
-    @Test fun extraRequestsRequireNewEvidenceAndBudget() = runBlocking {
+    @Test fun extraRequestsKeepReservingBeyondTheLegacyLimit() = runBlocking {
         start()
-        repeat(2) { n ->
+        repeat(5) { n ->
             control.startCall(live)
             assertTrue(report(n+1).success)
-            assertTrue(control.shouldWrap(live))
             assertEquals(n+1,control.reserve(live,true)?.used)
-            assertFalse(control.shouldWrap(live))
+            assertEquals("active",control.goal.value?.status)
         }
-        assertTrue(report(3).success)
+        assertEquals(5,control.goal.value?.used)
+        assertFalse(control.shouldWrap(live))
+    }
+    @Test fun blockedReportYieldsWithoutPausingUntilProgressResumesIt() = runBlocking {
+        start();report(1)
+        val blocked = control.report(live,JSONObject().put("action","blocked").put("reason","需要用户提供第二份文件"),"等待")
+        assertTrue(blocked.success)
+        assertEquals("active",control.goal.value?.status)
+        assertTrue(control.goal.value?.blocked == true)
         assertNull(control.reserve(live,true))
-        assertEquals("paused",control.goal.value?.status)
-        assertEquals(2,control.goal.value?.used)
+        assertEquals(1,control.goal.value?.used)
+        assertTrue(report(2).success)
+        assertEquals(2,control.reserve(live,true)?.used)
+        assertEquals("active",control.goal.value?.status)
     }
     @Test fun staleCallbacksCannotReviveStoppedTask() = runBlocking {
         start(); report(1);control.stop();live++
@@ -52,14 +61,16 @@ class GoalCoordinatorTest {
         assertEquals(1,control.reserve(live,true)?.used)
         assertEquals("active",control.goal.value?.status)
     }
-    @Test fun unrecoveredNetworkAtTurnEndPausesInsteadOfSpendingExtra() = runBlocking {
+    @Test fun unrecoveredNetworkYieldsWithoutPausingTheGoal() = runBlocking {
         start();report(1);control.network(live,"等待网络")
         assertNull(control.reserve(live,true));assertEquals(0,control.goal.value?.used)
-        assertEquals("paused",control.goal.value?.status)
+        assertEquals("active",control.goal.value?.status)
     }
-    @Test fun userQueueWinsOverResume() = runBlocking {
+    @Test fun userQueueWinsOverResumeWithoutPausingTheGoal() = runBlocking {
         start();report(1);assertNull(control.reserve(live,false));assertEquals(0,control.goal.value?.used)
-        assertFalse(report(2).success)
+        assertEquals("active",control.goal.value?.status)
+        assertTrue(report(2).success)
+        assertEquals(2,control.reserve(live,true)?.used)
     }
     @Test fun toolsArePrivateToEnabledMainChat() {
         val registry=AgentToolSets()
