@@ -1,0 +1,178 @@
+name: Build and release Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v1.17.0)
+        required: true
+        default: v1.17.0
+      signing:
+        description: Signing mode
+        type: choice
+        options:
+          - original
+          - debug
+        default: original
+      publish:
+        description: Create GitHub Release (only with original signing)
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      APP_VERSION_NAME: 1.17.0
+      APP_VERSION_CODE: '71'
+      ORIGINAL_CERT_SHA256: 5a56bcaedd9f9b425e71fa4dbd03debb90d4c73ac34526fc0f455fae36ea553c
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018" "platform-tools"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      - name: Install gomobile and bind
+        run: |
+          mobile=v0.0.0-20260813181013-1960c775504c
+          go install "golang.org/x/mobile/cmd/gomobile@$mobile"
+          go install "golang.org/x/mobile/cmd/gobind@$mobile"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          gomobile init
+
+      - name: Install aarch64 musl cross compiler
+        run: |
+          curl -fsSL --retry 3 https://musl.cc/aarch64-linux-musl-cross.tgz -o /tmp/aarch64-linux-musl-cross.tgz
+          sudo tar -xzf /tmp/aarch64-linux-musl-cross.tgz -C /opt
+          echo "/opt/aarch64-linux-musl-cross/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare signing material
+        env:
+          SIGNING_MODE: ${{ inputs.signing }}
+          KEYSTORE_BASE64: ${{ secrets.MINIS_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.MINIS_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MINIS_KEY_ALIAS }}
+        run: |
+          if [[ "$SIGNING_MODE" == "original" ]]; then
+            if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" ]]; then
+              echo "::error::Missing MINIS_KEYSTORE_BASE64 or MINIS_KEYSTORE_PASSWORD repository secrets; refusing to publish without the original signing key."
+              exit 1
+            fi
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/minis-release.jks"
+            chmod 600 "$RUNNER_TEMP/minis-release.jks"
+            echo "MINIS_KEYSTORE_PATH=$RUNNER_TEMP/minis-release.jks" >> "$GITHUB_ENV"
+            echo "MINIS_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "MINIS_KEY_ALIAS=${KEY_ALIAS:-minis}" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Debug signing requested; this build cannot be published."
+          fi
+
+      - name: Protocol and runtime checks
+        run: |
+          bash -n tools/build-android.sh
+          node --check tools/prepare.cjs
+          node --check tools/pi/build.mjs
+          node tools/bridge.test.mjs
+          python3 tools/runtime.test.py
+
+      - name: Build APK
+        run: bash tools/build-android.sh
+
+      - name: Verify signature, alignment and version
+        run: |
+          APK=src/android/app/build/outputs/apk/github/release/app-github-release.apk
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          test -f "$APK"
+          "$BT/zipalign" -c -v 4 "$APK" >/dev/null
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signature.txt
+          BADGING=$("$BT/aapt" dump badging "$APK" | head -1)
+          echo "$BADGING"
+          grep -q "name='com.ktwo.a2agent'" <<<"$BADGING"
+          grep -q "versionCode='$APP_VERSION_CODE'" <<<"$BADGING"
+          grep -q "versionName='$APP_VERSION_NAME'" <<<"$BADGING"
+          if [[ "${{ inputs.signing }}" == "original" ]]; then
+            grep -qi "certificate SHA-256 digest: $ORIGINAL_CERT_SHA256" /tmp/apk-signature.txt || {
+              echo "::error::APK certificate does not match the original signing certificate."
+              exit 1
+            }
+          fi
+
+      - name: Stage release assets
+        run: |
+          APK=src/android/app/build/outputs/apk/github/release/app-github-release.apk
+          OUT="2Agent-${APP_VERSION_NAME}-${APP_VERSION_CODE}-arm64.apk"
+          mv "$APK" "$OUT"
+          sha256sum "$OUT" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 2Agent-${{ env.APP_VERSION_NAME }}-${{ env.APP_VERSION_CODE }}-arm64
+          if-no-files-found: error
+          path: |
+            2Agent-${{ env.APP_VERSION_NAME }}-${{ env.APP_VERSION_CODE }}-arm64.apk
+            SHA256SUMS
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish == true && inputs.signing == 'original' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists; bump the version or delete it first."
+            exit 1
+          fi
+          NOTES="docs/RELEASE-${APP_VERSION_CODE}.md"
+          if [[ ! -f "$NOTES" ]]; then NOTES=""; fi
+          if [[ -n "$NOTES" ]]; then
+            gh release create "$TAG" "2Agent-${APP_VERSION_NAME}-${APP_VERSION_CODE}-arm64.apk" SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "2Agent ${APP_VERSION_NAME} (${APP_VERSION_CODE})" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" "2Agent-${APP_VERSION_NAME}-${APP_VERSION_CODE}-arm64.apk" SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "2Agent ${APP_VERSION_NAME} (${APP_VERSION_CODE})" --generate-notes
+          fi
