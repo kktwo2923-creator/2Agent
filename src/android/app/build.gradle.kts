@@ -49,8 +49,8 @@ android {
         applicationId = "com.ktwo.a2agent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 63
-        versionName = "1.16.13"
+        versionCode = 71
+        versionName = "1.17.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
