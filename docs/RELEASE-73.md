@@ -14,4 +14,3 @@
 - `python3 tools/runtime.test.py`：15/15 通过。
 - `AutoRetryPolicyTest` 新增半截回复与跨提供商断流断言。
 - GitHub Actions 云端构建校验原签名、zipalign、包名与版本号。
-
