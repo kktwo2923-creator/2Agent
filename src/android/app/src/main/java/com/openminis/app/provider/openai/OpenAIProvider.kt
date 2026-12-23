@@ -4914,7 +4914,7 @@ internal class EffortRejectedRetry(val original: LLMError) : Exception(original.
 /** [FIX-261118-02] The server refused Ultrafast; the caller re-sends as "priority". */
 internal class ServiceTierRejectedRetry(val original: LLMError) : Exception(original.message, original)
 
-internal class StreamDeliveryUnknown : IOException("网络连接意外中断，请求可能已送达。已停止自动重发，请检查现有结果。")
+internal class StreamDeliveryUnknown : IOException("网络连接意外中断，回复未完整送达。")
 
 private class CallWatchState {
     /** Set by requestBodyEnd — the moment upload finished (monotonic nanos). */

@@ -8,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class AutoRetryPolicyTest {
     @Test fun taskModeTurnsUseTheSameBoundedRetryLadder() {
@@ -116,5 +117,36 @@ class AutoRetryPolicyTest {
         val vm = ProductionSources.read("ui/chat/ChatViewModel.kt")
         val decision = vm.substringAfter("val interruptionClass =").substringBefore("if (autoRetryProvider)")
         assertTrue(decision.contains("isAutoRetryableFailure(actual, recovery)"))
+    }
+
+    @Test fun cleanEofAfterPartialOutputEntersReconnectLadder() {
+        assertTrue(ChatViewModel.isDroppedIncompleteReply(null, hasOutput = true))
+        assertFalse("an empty stream keeps its empty-turn recovery", ChatViewModel.isDroppedIncompleteReply(null, hasOutput = false))
+        assertFalse("a normal finish_reason is never a drop", ChatViewModel.isDroppedIncompleteReply("stop", hasOutput = true))
+        val vm = ProductionSources.read("ui/chat/ChatViewModel.kt")
+        val guard = vm.substringAfter("val hasPartialOutput =").substringBefore("collectDone = true")
+        assertTrue("partial output must be detected", guard.contains("turnTextSb.isNotEmpty() || toolCalls.isNotEmpty()"))
+        assertTrue("primary chat turns must throw into the retry handler", guard.contains("interactive && !isHelper"))
+        assertTrue(guard.contains("isDroppedIncompleteReply(turnFinishReason, hasPartialOutput)"))
+        assertTrue(guard.contains("throw com.openminis.app.provider.openai.StreamDeliveryUnknown()"))
+    }
+
+    @Test fun nonOpenAiDroppedSocketsUseTheLongReconnectLadder() {
+        val network = LLMError.NetworkError(IOException("connection reset"))
+        val transient = LLMError.TransientError("Server returned an empty response")
+        assertTrue(ChatViewModel.isInterruptionClassFailure(network))
+        assertTrue(ChatViewModel.isInterruptionClassFailure(transient))
+        assertTrue(ChatViewModel.isAutoRetryableFailure(network))
+        assertTrue(ChatViewModel.isAutoRetryableFailure(transient))
+        assertFalse(
+            "an HTTP 5xx stays on the fallback path instead of the reconnect ladder",
+            ChatViewModel.isInterruptionClassFailure(LLMError.TransientError("overloaded", httpStatus = 503)),
+        )
+        val vm = ProductionSources.read("ui/chat/ChatViewModel.kt")
+        val decision = vm.substringAfter("val interruptionClass =").substringBefore("val retryLadder =")
+        assertTrue(
+            "interactive interruption-class drops must enter the managed reconnect path",
+            decision.contains("(interactive && !isHelper && interruptionClass)"),
+        )
     }
 }

@@ -725,7 +725,7 @@ class ChatViewModel(
          * dropped after the request went out). Unlike a definite HTTP error, a
          * dropped stream is usually a transient network path failure, so it keeps
          * reconnecting for much longer than the normal 1s→2s→4s ladder before the
-         * user-visible "已停止自动重发" pause. Backoff is capped at 10s.
+         * user-visible interruption banner. Backoff is capped at 10s.
          */
         internal val INTERRUPTION_RETRY_DELAYS_SEC = intArrayOf(1, 2, 4, 8, 10, 10, 10, 10, 10, 10, 10, 10)
 
@@ -771,13 +771,15 @@ class ChatViewModel(
             if (error is com.openminis.app.data.model.LLMError.ProviderError) {
                 return error.httpStatus == null || error.httpStatus in 500..599
             }
+            if (error is LLMError.NetworkError) return true
+            if (error is LLMError.TransientError) return error.httpStatus == null
             return error is com.openminis.app.provider.openai.StreamDeliveryUnknown
         }
 
         /**
          * The request was delivered but the response stream broke before it
          * completed (or timed out mid-stream). These are the failures that used
-         * to surface as "回复中断，请求可能已送达，已停止自动重发。请确认后手动继续。"
+         * to surface as an interruption banner without retrying.
          * They get the longer [INTERRUPTION_RETRY_DELAYS_SEC] reconnect ladder and
          * must never be confused with an auth/TLS/rejection error.
          */
@@ -791,6 +793,11 @@ class ChatViewModel(
                 return true
             }
             if (error is com.openminis.app.provider.openai.StreamDeliveryUnknown) return true
+            // Providers outside the managed OpenAI transport surface a dropped
+            // socket as NetworkError / TransientError. They must use the same
+            // reconnect ladder instead of the short 3-step ladder.
+            if (error is LLMError.NetworkError) return true
+            if (error is LLMError.TransientError) return error.httpStatus == null
             if (error is com.openminis.app.data.model.LLMError.ProviderError && error.httpStatus == null) {
                 val detail = error.detail
                 return detail == RecoveryContext.INTERRUPTED ||
@@ -799,6 +806,11 @@ class ChatViewModel(
             }
             return false
         }
+
+        /** A stream that ended without a terminal finish_reason after producing
+         * output is a dropped connection, not a completed reply. */
+        internal fun isDroppedIncompleteReply(finishReason: String?, hasOutput: Boolean): Boolean =
+            finishReason == null && hasOutput
 
         /** Wait before the [attempt] (0-based) reconnect of a dropped stream. */
         internal fun interruptionRetryDelaySec(attempt: Int): Int {
@@ -14496,6 +14508,21 @@ class ChatViewModel(
                             updateAssistantMessage(assistantId, if (accumulatedText.isEmpty()) turnSnap else accumulatedText + turnSnap, true, allToolBlocks, pacedText = true)
                         }
                     }
+                    // A clean EOF with visible output but no terminal finish_reason is a
+                    // dropped stream, not a completed reply. Leaving it to the post-loop
+                    // banner skipped the reconnect ladder entirely (the common relay
+                    // failure that still showed "连接中断，此回复可能不完整").
+                    val hasPartialOutput = turnTextSb.isNotEmpty() || toolCalls.isNotEmpty()
+                    if (interactive && !isHelper &&
+                        isDroppedIncompleteReply(turnFinishReason, hasPartialOutput)
+                    ) {
+                        AppLogger.warning(
+                            TAG_STREAM,
+                            "stream closed without finish_reason after output (text=${turnTextSb.length} " +
+                                "tools=${toolCalls.size}) — reconnecting (turn=$turn model=${provider.model.id})",
+                        )
+                        throw com.openminis.app.provider.openai.StreamDeliveryUnknown()
+                    }
                     // T256: reset throttle bookkeeping for the next turn so the
                     // first delta of the next assistant message fires immediately
                     // rather than coalescing against this turn's stale baseline.
@@ -14560,15 +14587,15 @@ class ChatViewModel(
                     // cannot drain the failed attempt's reasoning back onto the bubble.
                     releaseThinking(discard = true)
                     val actual = unwrapFlowException(e)
-                    val managedInterruption = recovery?.handled == true || managedGoal ||
-                        (interactive && !isHelper && actual is com.openminis.app.provider.openai.StreamDeliveryUnknown)
                     // Task/goal turns reconnect through the same bounded ladder as
                     // normal turns (including host-resumed goal continuations):
                     // task mode used to pause on the very first dropped stream.
                     // Dropped/uncertain streams keep reconnecting on the longer
-                    // interruption ladder instead of surfacing "已停止自动重发"
-                    // after only three tries. Definite errors stay on the short ladder.
+                    // interruption ladder instead of surfacing the interruption
+                    // banner after only three tries. Definite errors stay on the short ladder.
                     val interruptionClass = isInterruptionClassFailure(actual, recovery)
+                    val managedInterruption = recovery?.handled == true || managedGoal ||
+                        (interactive && !isHelper && interruptionClass)
                     val retryLadder = if (interruptionClass) INTERRUPTION_RETRY_DELAYS_SEC else AUTO_RETRY_DELAYS_SEC
                     val autoRetryProvider = managedInterruption && interactive && !isHelper &&
                         recoveryOptions.retry &&

@@ -4,9 +4,9 @@
 
 <h1 align="center">2Agent</h1>
 
-> [下载 1.17.1（72）· Android ARM64](https://github.com/kktwo2923-creator/2Agent/releases/tag/v1.17.1) · [升级说明与已知问题](docs/RELEASE-72.md) · [网络与输入栏更新](docs/RELEASE-59.md) · [扩展中心](docs/EXTENSIONS.md) · [三核心](docs/CORE-PROFILES.md)
+> [下载 1.17.2（73）· Android ARM64](https://github.com/kktwo2923-creator/2Agent/releases/tag/v1.17.2) · [升级说明与已知问题](docs/RELEASE-73.md) · [网络与输入栏更新](docs/RELEASE-59.md) · [扩展中心](docs/EXTENSIONS.md) · [三核心](docs/CORE-PROFILES.md)
 >
-> 使用测试签名，应用 ID 为 `com.ktwo.a2agent`。可覆盖同签名的 57–70；与 54 独立安装，不自动迁移旧版数据。请先备份，勿卸载旧版。
+> 使用测试签名，应用 ID 为 `com.ktwo.a2agent`。可覆盖同签名的 57–72；与 54 独立安装，不自动迁移旧版数据。请先备份，勿卸载旧版。
 
 <p align="center">在同一个 Android 对话中切换 Minis、FreeHand 和 Pi，继续使用原来的模型、记录和工作目录。</p>
 
@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-2758D9.svg" alt="GPL v3"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-218862.svg" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-374151.svg" alt="arm64-v8a">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.17.1%20(72)-6254DD.svg" alt="1.17.1 (72)"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.17.2%20(73)-6254DD.svg" alt="1.17.2 (73)"></a>
 </p>
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="BUILDING.md">源码构建</a> · <a href="CHANGELOG.md">更新记录</a> · <a href="SECURITY.md">安全说明</a></p>
