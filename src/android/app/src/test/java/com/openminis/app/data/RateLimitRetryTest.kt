@@ -84,11 +84,16 @@ class RateLimitRetryTest {
         assertEquals("Rate limited", bare.fallbackReason)
     }
 
-    @Test fun `a large request is given 1_2 s per 1000 tokens for its first byte, up to 600 s`() {
+    @Test fun `a large request is given 1_2 s per 1000 tokens for its first byte, capped at 300 s unless configured`() {
         fun w(idle: Int, tokens: Int) = ResponseIdleTimeoutSetting.firstAnswerWaitSeconds(idle, tokens)
         assertEquals(
-            listOf(120, 120, 360, 600, 600, 900, 300, 120),
+            listOf(120, 120, 300, 300, 300, 900, 300, 120),
             listOf(w(120, 0), w(120, 50_000), w(120, 300_000), w(120, 500_000), w(120, 1_000_000), w(900, 300_000), w(300, 200_000), w(120, -5)),
+        )
+        assertEquals(
+            "an explicit provider timeout above the heuristic cap is still honored",
+            600,
+            w(600, 100_000),
         )
     }
 

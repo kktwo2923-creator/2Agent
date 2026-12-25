@@ -730,6 +730,14 @@ class ChatViewModel(
         internal val INTERRUPTION_RETRY_DELAYS_SEC = intArrayOf(1, 2, 4, 8, 10, 10, 10, 10, 10, 10, 10, 10)
 
         /**
+         * A request that never started answering already consumed its whole
+         * first-answer budget (up to 5 minutes for a large prompt). Retrying it
+         * on the 12-step drop ladder would multiply that wait into hours, so it
+         * gets the same bounded short ladder as a normal transient failure.
+         */
+        internal val PRE_ANSWER_RETRY_DELAYS_SEC = intArrayOf(3, 10)
+
+        /**
          * [PAR-261111-04] What memory_write answers while /memory is off. Off
          * means memory is neither read nor written in this chat (no GLOBAL.md
          * or memory prompt, no memory tools), not "writes off, reads on".
@@ -812,10 +820,23 @@ class ChatViewModel(
         internal fun isDroppedIncompleteReply(finishReason: String?, hasOutput: Boolean): Boolean =
             finishReason == null && hasOutput
 
+        /** The server neither answered nor sent the first SSE event inside the
+         * whole first-answer budget (raw TTFB text or managed TIMEOUT reason). */
+        internal fun isPreAnswerTimeout(error: Throwable): Boolean =
+            (error is LLMError.TransientError && error.detail.contains("had not started answering")) ||
+                (error is LLMError.ProviderError && error.httpStatus == null &&
+                    error.detail == RecoveryContext.TIMEOUT)
+
         /** Wait before the [attempt] (0-based) reconnect of a dropped stream. */
         internal fun interruptionRetryDelaySec(attempt: Int): Int {
             val index = attempt.coerceIn(0, INTERRUPTION_RETRY_DELAYS_SEC.lastIndex)
             return INTERRUPTION_RETRY_DELAYS_SEC[index]
+        }
+
+        /** Wait before the [attempt] (0-based) re-send after a pre-answer timeout. */
+        internal fun preAnswerRetryDelaySec(attempt: Int): Int {
+            val index = attempt.coerceIn(0, PRE_ANSWER_RETRY_DELAYS_SEC.lastIndex)
+            return PRE_ANSWER_RETRY_DELAYS_SEC[index]
         }
 
         /**
@@ -13878,6 +13899,18 @@ class ChatViewModel(
                             )
                         }
                     }
+                    // Count from request start, not from SSE headers: a gateway
+                    // that never sends headers used to leave a bare spinner for
+                    // the whole first-answer budget (up to 5 minutes).
+                    firstTokenWaitJob = viewModelScope.launch {
+                        while (!firstContentSeen.get() && liveTurn.isLive(turnGen)) {
+                            val waited = ((android.os.SystemClock.elapsedRealtime() - streamStartMs) / 1000).toInt()
+                            if (waited >= FIRST_TOKEN_HINT_AFTER_S) _firstTokenWait.update { old ->
+                                if (!firstContentSeen.get() && liveTurn.isLive(turnGen)) diagSid to waited else old
+                            }
+                            kotlinx.coroutines.delay(1_000L)
+                        }
+                    }
                     // Keep a publisher failure local to this attempt so the outer
                     // retry/error handler can still suspend and drain its complete tail.
                     withThinkingStreamAttempt {
@@ -14026,16 +14059,6 @@ class ChatViewModel(
                 }
                 if (chunk is LLMStreamChunk.Started) {
                     headersAtMs = android.os.SystemClock.elapsedRealtime()
-                    firstTokenWaitJob?.cancel()
-                    firstTokenWaitJob = viewModelScope.launch {
-                        while (!firstContentSeen.get() && liveTurn.isLive(turnGen)) {
-                            val waited = ((android.os.SystemClock.elapsedRealtime() - headersAtMs) / 1000).toInt()
-                            if (waited >= FIRST_TOKEN_HINT_AFTER_S) _firstTokenWait.update { old ->
-                                if (!firstContentSeen.get() && liveTurn.isLive(turnGen)) diagSid to waited else old
-                            }
-                            kotlinx.coroutines.delay(1_000L)
-                        }
-                    }
                 } else if (!ReplyMetrics.progress(chunk)) {
                     // Usage-only or empty frames do not finish the first-response wait.
                 } else if (firstContentSeen.compareAndSet(false, true)) {
@@ -14593,17 +14616,30 @@ class ChatViewModel(
                     // Dropped/uncertain streams keep reconnecting on the longer
                     // interruption ladder instead of surfacing the interruption
                     // banner after only three tries. Definite errors stay on the short ladder.
+                    val preAnswerTimeout = isPreAnswerTimeout(actual)
                     val interruptionClass = isInterruptionClassFailure(actual, recovery)
                     val managedInterruption = recovery?.handled == true || managedGoal ||
                         (interactive && !isHelper && interruptionClass)
-                    val retryLadder = if (interruptionClass) INTERRUPTION_RETRY_DELAYS_SEC else AUTO_RETRY_DELAYS_SEC
+                    val retryLadder = when {
+                        preAnswerTimeout -> PRE_ANSWER_RETRY_DELAYS_SEC
+                        interruptionClass -> INTERRUPTION_RETRY_DELAYS_SEC
+                        else -> AUTO_RETRY_DELAYS_SEC
+                    }
+                    // The experimental "pre-send reconnect" switch may opt out of
+                    // dial retries, but a request already sent is a dropped stream
+                    // or a first-answer timeout: reconnect it like every other
+                    // agent does until the bounded budget is spent.
                     val autoRetryProvider = managedInterruption && interactive && !isHelper &&
-                        recoveryOptions.retry &&
+                        (recoveryOptions.retry || interruptionClass) &&
                         retryAttempt < retryLadder.size &&
                         isAutoRetryableFailure(actual, recovery)
                     if (autoRetryProvider) {
                         val retryNumber = retryAttempt + 1
-                        val delaySec = if (interruptionClass) interruptionRetryDelaySec(retryAttempt) else autoRetryDelaySec(retryAttempt, actual)
+                        val delaySec = when {
+                            preAnswerTimeout -> preAnswerRetryDelaySec(retryAttempt)
+                            interruptionClass -> interruptionRetryDelaySec(retryAttempt)
+                            else -> autoRetryDelaySec(retryAttempt, actual)
+                        }
                         val errDesc = actual.message ?: actual.javaClass.simpleName
                         retryAttempt = retryNumber
                         if (retryCause == null) retryCause = actual as? com.openminis.app.data.model.LLMError

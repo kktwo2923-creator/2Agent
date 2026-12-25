@@ -59,10 +59,13 @@ object ResponseIdleTimeoutSetting {
     }
 
     /**
-     * [FIX-261029-08] The longest the first byte of an answer is waited for,
-     * however large the request (an idle timeout set above it still wins).
+     * [FIX-261029-08] The longest the heuristic first-byte budget may grow to,
+     * however large the request. An explicit provider idle timeout above this
+     * still wins, so a local server that needs 10 minutes can be configured.
+     * 300 s matches the stream-idle budgets of Codex CLI / Claude Code instead
+     * of silently turning a 2-minute default into a 10-minute hang.
      */
-    const val FIRST_ANSWER_CAP_SECONDS = 600
+    const val FIRST_ANSWER_CAP_SECONDS = 300
 
     /**
      * [FIX-261029-08] How long to wait for the FIRST byte of an answer to a

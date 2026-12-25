@@ -81,8 +81,9 @@ class AutoRetryPolicyTest {
         assertEquals(1, ChatViewModel.interruptionRetryDelaySec(0))
         assertEquals(10, ChatViewModel.interruptionRetryDelaySec(last))
         val vm = ProductionSources.read("ui/chat/ChatViewModel.kt")
-        val decision = vm.substringAfter("val interruptionClass =").substringBefore("if (autoRetryProvider)")
-        assertTrue(decision.contains("retryLadder = if (interruptionClass) INTERRUPTION_RETRY_DELAYS_SEC else AUTO_RETRY_DELAYS_SEC"))
+        val decision = vm.substringAfter("val preAnswerTimeout =").substringBefore("if (autoRetryProvider)")
+        assertTrue(decision.contains("interruptionClass -> INTERRUPTION_RETRY_DELAYS_SEC"))
+        assertTrue(decision.contains("(recoveryOptions.retry || interruptionClass)"))
         val managed = vm.substringAfter("if (autoRetryProvider) {").substringBefore("if (managedInterruption) {")
         assertTrue(managed.contains("interruptionRetryDelaySec(retryAttempt)"))
         assertTrue(managed.contains("_autoRetryMax.value = retryLadder.size"))
@@ -148,5 +149,39 @@ class AutoRetryPolicyTest {
             "interactive interruption-class drops must enter the managed reconnect path",
             decision.contains("(interactive && !isHelper && interruptionClass)"),
         )
+    }
+
+    @Test fun preAnswerTimeoutRetriesWithoutWaitingForAnOptIn() {
+        val timeout = LLMError.TransientError(
+            "No response from the server 600 seconds after the request — it had not started answering",
+        )
+        assertTrue(ChatViewModel.isPreAnswerTimeout(timeout))
+        assertTrue(
+            "managed recovery reports the same timeout as a ProviderError",
+            ChatViewModel.isPreAnswerTimeout(LLMError.ProviderError(RecoveryContext.TIMEOUT)),
+        )
+        assertTrue("pre-answer timeout is still interruption-class for goal/final notices", ChatViewModel.isInterruptionClassFailure(timeout))
+        assertFalse(ChatViewModel.isPreAnswerTimeout(LLMError.TransientError("stream stalled mid-generation")))
+        assertFalse(ChatViewModel.isPreAnswerTimeout(LLMError.ProviderError(RecoveryContext.INTERRUPTED)))
+        assertEquals(2, ChatViewModel.PRE_ANSWER_RETRY_DELAYS_SEC.size)
+        assertEquals(3, ChatViewModel.preAnswerRetryDelaySec(0))
+        assertEquals(10, ChatViewModel.preAnswerRetryDelaySec(1))
+        assertEquals(10, ChatViewModel.preAnswerRetryDelaySec(99))
+        val vm = ProductionSources.read("ui/chat/ChatViewModel.kt")
+        val decision = vm.substringAfter("val preAnswerTimeout =").substringBefore("if (autoRetryProvider)")
+        assertTrue(decision.contains("preAnswerTimeout -> PRE_ANSWER_RETRY_DELAYS_SEC"))
+        assertTrue(
+            "the pre-send experimental switch must not disable reconnect after a timeout",
+            decision.contains("(recoveryOptions.retry || interruptionClass)"),
+        )
+        assertTrue(decision.contains("preAnswerTimeout -> preAnswerRetryDelaySec(retryAttempt)"))
+        val waitStart = vm.indexOf("firstTokenWaitJob = viewModelScope.launch {")
+        val startedChunk = vm.indexOf("if (chunk is LLMStreamChunk.Started) {")
+        assertTrue("wait hint is armed before headers", waitStart in 1 until startedChunk)
+        assertFalse(
+            "the Started branch must not restart the timer from headers",
+            vm.substring(startedChunk, startedChunk + 400).contains("firstTokenWaitJob"),
+        )
+        assertTrue(vm.contains("val waited = ((android.os.SystemClock.elapsedRealtime() - streamStartMs) / 1000).toInt()"))
     }
 }

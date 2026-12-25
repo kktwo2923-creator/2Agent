@@ -183,7 +183,7 @@ fun NetworkSettingsScreen(
     SettingsScaffold(title = title, onBack = onBack) {
         if (page == NetworkPage.ROUTING) {
             val prefs = remember(context) { context.getSharedPreferences("model_recovery_v1", 0) }
-            SettingsSection(header="模型请求恢复 · 实验性",footer="标准 OpenAI 兼容主聊天下次发送生效。默认只对写入前的网络故障有限重连；已发送或结果不明不会自动重放。启用任一开关会严格检查流终态。") {
+            SettingsSection(header="模型请求恢复 · 实验性",footer="标准 OpenAI 兼容主聊天下次发送生效。此开关只控制发送前未送达请求的有限重连；已发出的断流、首答超时与目标模式仍会自动重连。启用任一开关会严格检查流终态。") {
                 for ((key, label) in listOf("observe" to "记录脱敏连接阶段", "retry" to "未发送时有限重连", "checkpoint" to "保存中断和工具检查点")) {
                     var enabled by remember(key) { mutableStateOf(prefs.getBoolean(key,key == "retry")) }
                     SettingsSwitchRow(title=label,checked=enabled,onCheckedChange={ value ->

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (e.g. v1.17.2)
+        description: Release tag (e.g. v1.17.3)
         required: true
-        default: v1.17.2
+        default: v1.17.3
       signing:
         description: Signing mode
         type: choice
@@ -31,8 +31,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      APP_VERSION_NAME: 1.17.2
-      APP_VERSION_CODE: '73'
+      APP_VERSION_NAME: 1.17.3
+      APP_VERSION_CODE: '74'
       ORIGINAL_CERT_SHA256: 5a56bcaedd9f9b425e71fa4dbd03debb90d4c73ac34526fc0f455fae36ea553c
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
