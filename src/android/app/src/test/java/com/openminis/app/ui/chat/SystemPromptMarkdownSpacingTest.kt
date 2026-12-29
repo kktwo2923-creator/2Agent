@@ -15,7 +15,9 @@ import org.junit.Test
  * buildSystemPrompt(), so they get the bullet too.
  */
 class SystemPromptMarkdownSpacingTest {
-    private val vm by lazy { ProductionSources.read("ui/chat/ChatViewModel.kt") }
+    // The shared host prompt lives in CorePrompts.hostPrompt() (moved out of
+    // ChatViewModel so the built-in prompt editor can show the exact default).
+    private val vm by lazy { ProductionSources.read("ui/chat/CorePrompts.kt") }
 
     private val line = "- Markdown spacing: inline markers (`**`, `*`, `~~`, bare URLs) and block markers (`#`, `-`, `1.`, `>`) only take effect when set off from adjacent text. Leave a space or punctuation-free boundary around inline markers, a space after block markers, and a blank line before lists, tables and code blocks. E.g. `a **b** c`, `# Title`, `- item`."
 
@@ -33,9 +35,9 @@ class SystemPromptMarkdownSpacingTest {
         assertEquals(1, vm.split(line).size - 1)
         val concise = "- Be concise. Prefer action over explanation \u2014 when the user asks for something that can be done via shell, do it directly.\n"
         assertTrue(vm.contains(concise + line + "\n\nAndroid framework commands (available to run via shell_execute):"))
-        val fn = vm.indexOf("private fun buildSystemPrompt(): String?")
+        val fn = vm.indexOf("fun hostPrompt(")
         val at = vm.indexOf(line)
         assertTrue(fn in 0 until at)
-        assertTrue(vm.indexOf("\n    private fun ", fn + 1) > at)
+        assertTrue(vm.indexOf("\n    private ", fn + 1) > at)
     }
 }

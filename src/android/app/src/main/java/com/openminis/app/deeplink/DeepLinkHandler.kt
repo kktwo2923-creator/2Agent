@@ -188,6 +188,8 @@ object DeepLinkHandler {
             "mcp-servers", "mcp_servers", "mcp" -> DeepLinkAction.OpenSettingsScreen(Routes.MCP)
             // [PAR-261116-01] Settings > Soul, as on iOS; the user's picture in a chat leads here.
             "soul" -> DeepLinkAction.OpenSettingsScreen(Routes.SOUL)
+            // Settings › Agent Runtime › 内置提示词 (Minis / FreeHand / Pi).
+            "core-prompts", "core_prompts", "prompts" -> DeepLinkAction.OpenSettingsScreen(Routes.CORE_PROMPTS)
             "system-permissions" -> DeepLinkAction.OpenSettingsScreen(Routes.SYSTEM_PERMISSIONS)
             "memory" -> DeepLinkAction.OpenSettingsScreen(Routes.MEMORY)
             // [T-p2-agent-settings] Settings › Agents; scheduled tasks list.

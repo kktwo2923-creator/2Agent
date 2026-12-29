@@ -36,7 +36,7 @@ class MinisManualPromptParityTest {
 
     @Test
     fun `android puts it right after the var-minis directory list`() {
-        val vm = ProductionSources.read("ui/chat/ChatViewModel.kt")
+        val vm = ProductionSources.read("ui/chat/CorePrompts.kt")
         val mounts = vm.indexOf("  /var/minis/mounts/<name>/      — User-mounted external folders")
         assertTrue("mounts line not found", mounts >= 0)
         val next = vm.substring(vm.indexOf('\n', mounts) + 1).substringBefore('\n')

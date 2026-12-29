@@ -177,9 +177,10 @@ class UserAskCenterTest {
         assertEquals(builds, Regex("""decideUserAskExposureForRun\([^)]*\)\s*// \[T-port-user-ask\]\n\s*val baseSystemPrompt = buildSystemPrompt\(\)""").findAll(vm).count())
         assertTrue(vm.contains("decideUserAskExposureForRun(interactive = !headless, userAskAnswer = userAskAnswer)"))
         // The prompt line exists only when exposed.
-        val prompt = vm.substringAfter("val userAskPromptLine = when {").substringBefore("}")
-        assertTrue(prompt.contains("!userAskExposedThisRun -> \"\""))
-        assertTrue(vm.contains("\${browserPromptBullet}\${userAskPromptLine}"))
+        val prompts = ProductionSources.read("ui/chat/CorePrompts.kt")
+        val prompt = prompts.substringAfter("val userAskPromptLine = when {").substringBefore("}")
+        assertTrue(prompt.contains("!userAsk -> \"\""))
+        assertTrue(prompts.contains("\${browserPromptBullet}\${userAskPromptLine}"))
         // Dispatcher.
         // Dispatcher: refuses when not exposed ([T-user-ask-exposure-guard]), else runs the card.
         // [T-user-ask-deferred] ...a deferred run gets the immediate call, any other the waiting one.

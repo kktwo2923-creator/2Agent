@@ -403,11 +403,12 @@ class McpCollectionTest {
     // -- prompt + deep link --
 
     @Test fun `base system prompt names minis-mcp-cli and the mcp-servers deep link with no servers`() {
-        val vm = ProductionSources.read("ui/chat/ChatViewModel.kt")
-        // The static base, not the per-session MCP fragment (null with 0 servers).
-        val baseStart = vm.indexOf("val base = identitySection + \"\"\"")
+        // The static host prompt moved to CorePrompts.hostPrompt(); it is still the
+        // base every kernel starts from, not the per-session MCP fragment.
+        val prompts = ProductionSources.read("ui/chat/CorePrompts.kt")
+        val baseStart = prompts.indexOf("\"\"\"Use the phone's native Android tools proactively.")
         assertTrue(baseStart > 0)
-        val base = vm.substring(baseStart, vm.indexOf("\"\"\"", baseStart + 40))
+        val base = prompts.substring(baseStart, prompts.indexOf("\"\"\"", baseStart + 40))
         assertTrue(base.contains("- minis-mcp-cli: Discover, inspect, and call MCP (Model Context Protocol) servers"))
         assertTrue(base.contains("Minis supports MCP natively"))
         assertTrue(base.contains("`minis-config` (topic `mcp`: get/add/set/remove)"))

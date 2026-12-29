@@ -103,6 +103,8 @@ fun SettingsScreen(
     /** [T-p2-agent-settings] Settings › Agents (delegation on/off), below Memory. */
     onAgentsClick: () -> Unit = {},
     onAgentToolsClick: () -> Unit = {},
+    /** Settings › Agent Runtime › 内置提示词: per-kernel built-in prompt editor. */
+    onCorePromptsClick: () -> Unit = {},
     // [T-mcp-integration-android] MCP Integrations page, listed directly below
     // Memory. Default no-op for callers that haven't wired the route yet.
     onMcpClick: () -> Unit = {},
@@ -237,6 +239,15 @@ fun SettingsScreen(
                     subtitle = "在线安装技能与插件 · 管理仓库",
                     onClick = onMarketClick,
                     selected = selectedRow == "Market",
+                )
+                // 内核专属内置提示词（Minis / FreeHand / Pi），默认即项目默认。
+                SettingsItem(
+                    icon = Icons.Outlined.Description,
+                    iconColor = Color(0xFFAF52DE),
+                    title = "内置提示词",
+                    subtitle = "Minis · FreeHand · Pi 内核提示词",
+                    onClick = onCorePromptsClick,
+                    selected = selectedRow == "CorePrompts",
                 )
                 SettingsItem(
                     icon = Icons.Outlined.Extension,

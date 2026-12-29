@@ -60,8 +60,8 @@ class CoreProfilesTest {
     }
     @Test fun profileAndProjectionAreOnActualSendPath() {
         val vm = ProductionSources.read("ui/chat/ChatViewModel.kt")
-        assertTrue(vm.contains("CorePrompts.section(selectedCore.value, isHelper)"))
-        assertTrue(vm.contains("val base = identitySection + profile +"))
+        assertTrue(vm.contains("val builtInPrompt = CorePrompts.builtIn("))
+        assertTrue(vm.contains("val base = identitySection + CorePromptOverrides.builtIn("))
         assertTrue(vm.contains("CorePrompts.summary(selectedCore.value, isHelper, compactSummarySystemPrompt)"))
         assertTrue(vm.contains("currentProvider.streamMessage(\n                            requestMessages,\n                            loopSystemPrompt,"))
         assertTrue(vm.contains("val compacted = projectedHistory(history)"))

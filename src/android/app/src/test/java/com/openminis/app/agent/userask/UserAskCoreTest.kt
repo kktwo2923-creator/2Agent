@@ -347,7 +347,7 @@ class UserAskCoreTest {
         // [T-user-ask-prompt-converge] The "Tool call style" tail "...or asking
         // the user to confirm" contradicted user_ask's confirm rule. When to ask
         // lives only in the tool description, so the general rules name no tool.
-        val vm = com.openminis.app.ProductionSources.read("ui/chat/ChatViewModel.kt")
+        val vm = com.openminis.app.ProductionSources.read("ui/chat/CorePrompts.kt")
         assertTrue(vm.contains("- When a tool exists for an action, use it directly instead of explaining what you plan to do.\n"))
         assertFalse(vm.contains("asking the user to confirm"))
         val style = vm.substringAfter("Tool call style:\n").substringBefore("\n\n")

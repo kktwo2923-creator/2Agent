@@ -18,7 +18,11 @@ import org.junit.Test
  */
 class ScheduledPrefillWiringTest {
 
-    private val vm by lazy { ProductionSources.read("ui/chat/ChatViewModel.kt") }
+    // 2Agent 内置提示词: ChatViewModel wires the run, CorePrompts holds the text.
+    private val vm by lazy {
+        ProductionSources.read("ui/chat/ChatViewModel.kt") + "\n" +
+            ProductionSources.read("ui/chat/CorePrompts.kt")
+    }
 
     @Test
     fun `the runner stamps the envelope and passes the prefill to every prompting target`() {
